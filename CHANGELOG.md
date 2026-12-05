@@ -1,0 +1,44 @@
+# Changelog
+
+Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
+
+## 1.7.0: two looks
+
+![The Clean and Glass styles side by side](docs/screenshots/looks-clean-vs-glass.png)
+
+- **New: choose the style in Settings > Look.**
+  - **Clean:** flat cards, the look of ROM Tools for PC (as before).
+  - **Glass:** frosted glass panels over a soft colour field, pill-shaped glass buttons, a glowing blue **Sort now**, gradient switches and progress bars, and a chip-style tab bar.
+- Glass dialogs blur what's behind them, so the text underneath never shows through.
+- Both styles work in light and dark mode and switch instantly, still at 60 Hz.
+- Fixed: a fast flick or drag could briefly scroll a list past its end.
+
+## 1.6.1
+
+- A release to test automatic publishing: the app is the same as 1.6.0.
+
+## 1.6.0: preview, undo, and CHD discs
+
+| | |
+|---|---|
+| ![Sort preview](docs/screenshots/07-sort-preview.png) | ![Undo the last sort](docs/screenshots/08-undo.png) |
+
+- **New: preview before sorting.** Sort now first shows where each download goes and the space it needs on the SD card and internal storage. Anything that won't fit stays in Downloads instead of stopping the sort halfway. You can turn the preview off in Settings.
+- **New: undo the last sort** from the Activity page. Downloads go back into Downloads exactly as they were. Anything that changed since is left alone, and the app says why. Auto-sort doesn't pick up what you've put back; Sort now still does.
+- **New: a move journal.** Every file a sort moves is written down, and a copy cut off by closing the app is cleaned up on the next start.
+- **New: `.chd` disc images are recognized from their contents:** PlayStation, PS2, PSP, Saturn, Sega CD, 3DO and Dreamcast.
+- **Faster restarts:** what ROM Tools found inside big `.7z`, `.rar` and `.chd` files is remembered while the file hasn't changed.
+- RAR files that use PPMd ("text") compression now say so, instead of "ended early".
+- Links inside RAR files are no longer unpacked as ordinary files.
+- Built with Google's official Android tools (NDK r30, build-tools 37, Android 13 SDK).
+- 124 automated checks, with real RAR, 7z and CHD files and homebrew ROMs, now run before every build.
+
+## 1.5.1 and earlier
+
+Released before this repository. They built the app described in the [README](README.md):
+- automatic sorting into ES-DE folders, Switch on internal storage and everything else on the SD card
+- built-in `.7z` and `.rar` unpacking, including multi-part sets
+- disc images recognized by their headers
+- the Library with one-tap fixes for systems on the wrong storage
+- the top screen, bottom screen or both
+- crash reports, and touch and controller support

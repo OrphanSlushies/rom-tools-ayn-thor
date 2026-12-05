@@ -1,8 +1,27 @@
 # ROM Tools for Android
 
+[![Latest release](https://img.shields.io/github/v/release/OrphanSlushies/rom-tools-ayn-thor?label=latest%20release&color=0a72e8)](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases/latest)
+[![Get it with Obtainium](https://img.shields.io/badge/updates-Obtainium-5aa9ff)](#install)
+![For the AYN Thor](https://img.shields.io/badge/made%20for-AYN%20Thor-30d158)
+
 **Sorts your ROM downloads on the AYN Thor itself.** Download a game, and ROM Tools works out which console it's for, unpacks it if it's in a `.zip`, `.7z` or `.rar`, and files it into the right [ES-DE](https://es-de.org) system folder. Switch games go to internal storage, and everything else goes to the SD card. It runs on the top screen, the bottom screen, or both at once.
 
-![ROM Tools running on both of the AYN Thor's screens](docs/screenshots/hero-both-screens.png)
+![ROM Tools in the Glass style on both of the AYN Thor's screens](docs/screenshots/hero-both-screens.png)
+
+## What's new
+
+**1.7.0: two looks.** Pick **Clean** or **Glass** in Settings > Look. Both work in light and dark, and switching is instant.
+
+![The Clean and Glass styles side by side](docs/screenshots/looks-clean-vs-glass.png)
+
+**1.6: see it before it happens, and undo it after.** Sort now shows a preview of where everything goes and checks the space on each storage first. Every sort can be undone from Activity. `.chd` disc images are now recognized from their contents.
+
+| | |
+|---|---|
+| ![Sort preview](docs/screenshots/07-sort-preview.png) | ![Undo the last sort](docs/screenshots/08-undo.png) |
+| **Sort preview.** Every download, where it goes and the space it takes, checked against what's free on the SD card and internal storage. | **Undo.** Puts the last sort back into Downloads exactly as it was, and says why if something can't be. |
+
+Every version's changes are in the **[changelog](CHANGELOG.md)**, and each one is published on the **[Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases)** page.
 
 ## Features
 
@@ -36,6 +55,8 @@
 
 ## Screenshots
 
+Shown in both styles: Glass and Clean.
+
 | | |
 |---|---|
 | ![Sorting with an unpack in progress](docs/screenshots/01-sort-unpacking.png) | ![Library on the bottom screen](docs/screenshots/02-library-bottom-screen.png) |
@@ -44,15 +65,17 @@
 | **Activity.** A running log of every file sorted, unpacked or moved. It's also saved to `Roms/sort-log.txt`. | **Unpack dialog.** Tap any download to see what's inside, where it will go and how big it is unpacked. Unpack it now, or file it under a different system. |
 | ![Screens menu](docs/screenshots/05-screens-menu.png) | ![Settings](docs/screenshots/06-settings.png) |
 | **Screens menu.** Move ROM Tools to the other screen, or open it on both. | **Settings.** Choose your folders, the SD card rule, zip and archive handling, which screen it opens on, the style (Clean or Glass) and light or dark. |
+| ![Activity with Undo](docs/screenshots/09-activity-undo.png) | ![Style setting](docs/screenshots/10-style-setting.png) |
+| **Activity with Undo.** The last sort, ready to undo with one tap. | **Look.** Choose Clean or Glass, and light, dark or follow Android. |
 
 ## Install
 
-**With [Obtainium](https://github.com/ImranR98/Obtainium) (recommended, gets updates automatically):**
-1. In Obtainium, tap **Add App**.
-2. Paste this repository's URL and tap **Add**.
-3. Tap **Install**.
+**With [Obtainium](https://github.com/ImranR98/Obtainium) (recommended: you get every update automatically):**
+1. Install Obtainium on your Thor.
+2. In Obtainium, tap **Add App**, paste `https://github.com/OrphanSlushies/rom-tools-ayn-thor` and tap **Add**.
+3. Tap **Install**. From then on, Obtainium shows each new version as an update: tap **Update** (pull down to refresh if it hasn't checked yet).
 
-**Manually:** download the `.apk` from the latest [release](../../releases) and open it on your Thor.
+**Manually:** download the `.apk` from the [latest release](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases/latest) and open it on your Thor. Each version installs over the last one and keeps your settings.
 
 **First launch:** ROM Tools asks for access to manage all files. Tap **Open settings**, switch on **Allow access to manage all files**, then go back to the app. It needs this to move files between your Download folder, internal storage and the SD card.
 
@@ -98,7 +121,7 @@ ROM Tools is written in C as a native Android app (one native library, no Java).
 - the CHD reader against chdman's files (CD with several codecs, DVD, GD-ROM), byte for byte with the source disc
 - the whole app on a mock Thor (Download folder, internal storage, SD card): every real download recognized from its contents, sorting, the free-space check, the move journal and undo, crash recovery, the saved archive checks, and every screen rendered.
 
-`test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` (with `test/mkshowcase.py` data), framed by `test/mkhero.py`.
+`test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` (with `test/mkshowcase.py` data), rendered once in each style (`GLASS=1` for Glass) and put together by `test/mkpromo.py`.
 
 Release APKs are signed with a private key that isn't in this repository (`keys/`). The build stops without it, and checks that the APK's signer is the release certificate pinned in `tools/release-cert.sha256`, so every release can update the one before it.
 

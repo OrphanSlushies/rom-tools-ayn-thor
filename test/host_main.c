@@ -74,6 +74,8 @@ int main(int argc, char **argv)
         Progress *p = &E.prog;
         p->busy = true; p->indeterminate = false; p->area = PA_SORT;
         snprintf(E.cfg.sd_roms, MAXP, "/storage/3A1F-0C42/Roms");   /* as on the device, not the test folder */
+        snprintf(E.cfg.downloads, MAXP, "/storage/emulated/0/Download");
+        snprintf(E.cfg.int_roms, MAXP, "/storage/emulated/0/Roms");
         snprintf(p->label, sizeof p->label, "Auto-sorting new downloads");
         snprintf(p->detail, sizeof p->detail, "Metroid Prime 2 - Echoes (USA).part1.rar");
         p->total = 1468006400LL; p->done = 917504000LL; p->files_total = 3; p->files_done = 1;
@@ -98,6 +100,46 @@ int main(int argc, char **argv)
         for (int k = 1; k <= 20; k++) { ui_pointer(top, P_MOVE, 1300 * SC, (950 - k * 32) * SC); }
         ui_pointer(top, P_UP, 1300 * SC, 310 * SC);
         shot(1920, 1080, "show_top_settings.ppm");
+        /* 1.6 and 1.7 screens: Sort preview, Undo, Settings > Look */
+        pthread_mutex_lock(&E.mu);
+        E.total_b[0] = 256LL << 30; E.total_b[1] = 512LL << 30;
+        E.free_b[0] = 61LL << 30; E.free_b[1] = 214LL << 30;
+        {
+            static const char *names[] = { "Chrono Trigger (USA).zip", "Final Fantasy VII (USA) (Disc 1).7z", "Metroid Prime (USA).rvz",
+                                           "Pokemon - Emerald Version (USA, Europe).zip", "Super Mario Advance 4 - Super Mario Bros. 3 (USA).gba",
+                                           "The Legend of Zelda - Tears of the Kingdom [0100F2C0115B6000][v0].nsp" };
+            static const int files[] = { 1, 2, 1, 1, 1, 1 };
+            UndoInfo *u = &E.undo;
+            memset(u, 0, sizeof *u);
+            u->avail = true; u->when = (long)time(NULL) - 180; snprintf(u->label, sizeof u->label, "Sort now");
+            u->nitems = 7; u->nok = 6; u->nfiles = 7;
+            for (int i = 0; i < 6; i++) { snprintf(u->items[i].name, sizeof u->items[i].name, "%s", names[i]); u->items[i].ok = true; u->items[i].files = files[i]; }
+            snprintf(u->items[6].name, sizeof u->items[6].name, "Pokemon Ruby Version (USA).7z");
+            snprintf(u->items[6].why, sizeof u->items[6].why, "The original archive was deleted after unpacking");
+        }
+        pthread_mutex_unlock(&E.mu);
+        cur = top;
+        ui_open_page(top, 0); shot(1920, 1080, "/dev/null");
+        pthread_mutex_lock(&E.mu); ui_debug_open(top, 6, 0); pthread_mutex_unlock(&E.mu); shot(1920, 1080, "show_top_preview.ppm");
+        ui_key(top, K_B); shot(1920, 1080, "/dev/null");
+        ui_open_page(top, 2); shot(1920, 1080, "show_top_activity_undo.ppm");
+        cur = bot;
+        ui_set_screens(bot, 2, 1, true);
+        ui_open_page(bot, 2); shot(1240, 1080, "/dev/null");
+        pthread_mutex_lock(&E.mu); ui_debug_open(bot, 7, 0); pthread_mutex_unlock(&E.mu); shot(1240, 1080, "show_bottom_undo.ppm");
+        ui_key(bot, K_B); shot(1240, 1080, "/dev/null");
+        ui_open_page(bot, 0); pthread_mutex_lock(&E.mu); ui_debug_open(bot, 6, 0); pthread_mutex_unlock(&E.mu); shot(1240, 1080, "show_bottom_preview.ppm");
+        ui_key(bot, K_B); shot(1240, 1080, "/dev/null");
+        /* Settings scrolled down to Look */
+        cur = top;
+        ui_open_page(top, 3);
+        for (int r = 0; r < 3; r++)
+        {
+            ui_pointer(top, P_DOWN, 1300 * SC, 1000 * SC); shot(1920, 1080, "/dev/null");
+            for (int k = 1; k <= 24; k++) { ui_pointer(top, P_MOVE, 1300 * SC, (1000 - k * 30) * SC); }
+            ui_pointer(top, P_UP, 1300 * SC, 280 * SC);
+        }
+        shot(1920, 1080, "show_top_settings_look.ppm");
         return 0;
     }
     if (!strcmp(mode, "auto"))
