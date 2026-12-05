@@ -1,0 +1,36 @@
+# Publishes a GitHub release for each signed APK added to the releases/ folder,
+# so Obtainium on the Thor picks it up.
+# APKs are built and signed with ./build_android.sh; the signing key never comes to GitHub.
+#   releases/rom-tools-android-v<version>.apk  ->  release v<version>
+#   releases/v<version>.md (optional)           ->  that release's notes
+name: Publish release
+on:
+  push:
+    branches: [main]
+    paths: ['releases/*.apk']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish each APK that has no release yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          want="$(cat tools/release-cert.sha256)"
+          for apk in releases/rom-tools-android-v*.apk; do
+            [ -f "$apk" ] || continue
+            v="$(basename "$apk" .apk)"; v="${v#rom-tools-android-v}"
+            if gh release view "v$v" > /dev/null 2>&1; then echo "v$v is already released"; continue; fi
+            # only an APK signed with the release key goes out (it has to update the installed app)
+            got="$("$apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+            if [ "$got" != "$want" ]; then echo "::error::$apk is not signed with the release key ($got)"; exit 1; fi
+            notes="releases/v$v.md"; [ -f "$notes" ] || notes=/dev/null
+            gh release create "v$v" "$apk" --title "ROM Tools $v" --notes-file "$notes" --target "$GITHUB_SHA" --latest
+            echo "published v$v"
+          done
