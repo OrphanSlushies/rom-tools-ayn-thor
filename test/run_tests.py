@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""The checks behind ./test.sh. usage: run_tests.py <build/test dir> <mock storage root>
+
+Every check prints PASS or FAIL; any FAIL makes the script (and so the build) fail."""
+import hashlib, json, os, shutil, subprocess, sys
+
+T, ROOT = sys.argv[1], sys.argv[2]
+HERE = os.path.dirname(os.path.abspath(__file__))
+REAL = os.path.join(HERE, "fixtures", "real")
+R4 = os.path.join(HERE, "fixtures", "rar4")
+HOST, UNARC, TCHD = os.path.join(T, "host"), os.path.join(T, "t_unarc"), os.path.join(T, "t_chd")
+EXP = json.load(open(os.path.join(REAL, "expected.json")))
+SD_ID = "1234-ABCD"
+failures = []
+
+
+def check(name, ok, detail=""):
+    print("  %-62s %s%s" % (name, "PASS" if ok else "FAIL", ("  (" + detail + ")") if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def tree(base, skip=()):
+    """{relative path: sha256} of the regular files under base"""
+    out = {}
+    if not os.path.isdir(base):
+        return out
+    for dp, dn, fn in os.walk(base):
+        for f in fn:
+            p = os.path.join(dp, f)
+            rel = os.path.relpath(p, base)
+            if rel in skip:
+                continue
+            out[rel] = sha(p)
+    return out
+
+
+def run(*a, env=None, timeout=300):
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    return subprocess.run(a, capture_output=True, text=True, env=e, timeout=timeout)
+
+
+# ---------------------------------------------------------------- 1. archives
+def unpack(name, vols, outdir):
+    shutil.rmtree(outdir, ignore_errors=True)
+    os.makedirs(outdir)
+    return run(UNARC, "x", outdir, *vols)
+
+
+print("== archives made by the real tools (rar 7, 7-Zip)")
+dl = os.path.join(REAL, "Download")
+for name, e in sorted(EXP.items()):
+    if not name.endswith((".rar", ".7z", ".001")):
+        continue
+    stem = name.split(".part")[0] if ".part" in name else name.rsplit(".", 1)[0]
+    if name.endswith(".001"):
+        stem = name[:-len(".7z.001")]
+        vols = sorted(f for f in os.listdir(dl) if f.startswith(stem + ".7z."))
+    elif ".part" in name:
+        vols = sorted(f for f in os.listdir(dl) if f.startswith(stem + ".part"))
+    else:
+        vols = [name]
+    out = os.path.join(T, "x_" + stem)
+    r = unpack(name, [os.path.join(dl, v) for v in vols], out)
+    if e["sys"] is None:   # the password-protected one
+        check("%s refused cleanly" % name, r.returncode != 0 and "password" in r.stdout.lower(), r.stdout.strip()[-120:])
+        continue
+    got = {os.path.basename(k): v for k, v in tree(out).items()}
+    ok = r.returncode == 0 and all(got.get(k) == v for k, v in e["files"].items())
+    check("%s (%d part%s) unpacks byte-exact" % (name, len(vols), "" if len(vols) == 1 else "s"), ok, r.stdout.strip()[-160:])
+
+print("== RAR 2.x/4 archives made by WinRAR (libarchive's test set), against unrar")
+r4exp = json.load(open(os.path.join(R4, "expected.json")))
+for name, e in sorted(r4exp.items()):
+    out = os.path.join(T, "r4_" + name)
+    r = unpack(name, [os.path.join(R4, v) for v in e["vols"]], out)
+    got = tree(out)
+    if r.returncode == 0:
+        check("%s matches unrar" % name, got == e["files"], "%d vs %d files" % (len(got), len(e["files"])))
+    else:
+        # RAR's PPMd ("text") mode is documented as unsupported: it must be refused with that reason, and
+        # the file it stopped in must not be left half-written
+        msg = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+        bad = [k for k, v in got.items() if e["files"].get(k) != v]
+        check("%s refused cleanly (PPMd text mode)" % name, "ppmd" in msg.lower() and not bad, msg[-160:] + (" partial: %s" % bad if bad else ""))
+
+print("== synthetic archive tests (edge cases the real tools can't make: RAR4 .r00 sets, filters, encodings)")
+for gen, chk in (("gen7z.py", "check.py"), ("genrar.py", "checkrar.py")):
+    d = os.path.join(T, gen[:-3])
+    shutil.rmtree(d, ignore_errors=True)
+    g = run(sys.executable, os.path.join(HERE, gen), d)
+    c = run(sys.executable, os.path.join(HERE, chk), d, UNARC) if g.returncode == 0 else g
+    check("%s + %s" % (gen, chk), c.returncode == 0 and "SOME FAILED" not in c.stdout and "FAIL" not in c.stdout.replace("FAILED", ""), (c.stdout + c.stderr)[-300:])
+
+# ---------------------------------------------------------------- 2. CHD
+print("== CHD files made by chdman")
+want_kind = {"Alpha.chd": "cd", "Bravo.chd": "cd", "Charlie.chd": "cd", "Delta.chd": "cd", "Echo.chd": "cd", "Foxtrot.chd": "cd",
+             "Golf.chd": "gd", "Hotel.chd": "dvd", "India.chd": "dvd", "Juliett.chd": "cd", "Kilo.chd": "cd"}
+for f, k in sorted(want_kind.items()):
+    out = os.path.join(T, f + ".head")
+    r = run(TCHD, os.path.join(dl, f), out)
+    check("%s is read as %s" % (f, k.upper()), ("kind=%s " % k) in r.stdout, r.stdout.strip())
+for f, ref in (("Alpha.chd", "psx_cooked_head.bin"), ("Bravo.chd", "psx_cooked_head.bin"), ("Charlie.chd", "psx_cooked_head.bin"), ("Hotel.chd", "ps2_head.bin")):
+    out = os.path.join(T, f + ".head")
+    check("%s: first 66 KB decode byte-exact" % f, os.path.exists(out) and open(out, "rb").read() == open(os.path.join(REAL, ref), "rb").read())
+
+
+# ---------------------------------------------------------------- 3. the app on a mock storage tree
+def fresh(env=None, files=None):
+    """a new mock Thor: Download filled with the real downloads, an empty SD card"""
+    shutil.rmtree(ROOT, ignore_errors=True)
+    d = os.path.join(ROOT, "storage", "emulated", "0", "Download")
+    os.makedirs(d)
+    os.makedirs(os.path.join(ROOT, "storage", SD_ID))
+    for f in (files if files is not None else os.listdir(dl)):
+        shutil.copy2(os.path.join(dl, f), os.path.join(d, f))
+    return d
+
+
+def host(mode, env=None):
+    r = run(HOST, ROOT, mode, env=env, timeout=600)
+    if r.returncode != 0:
+        print(r.stdout[-2000:], r.stderr[-4000:])
+    out = {"LOG": [], "DL": {}, "UNDO": None, "UNDOITEM": {}, "CACHEHITS": 0, "rc": r.returncode, "raw": r.stdout + r.stderr}
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] == "LOG":
+            out["LOG"].append(f[1])
+        elif f[0] == "DL":
+            out["DL"][f[1]] = {"kind": f[2], "sys": f[3], "st": f[4], "need": int(f[5]), "nofit": f[6] == "1", "note": f[7], "held": f[8] == "1"}
+        elif f[0] == "UNDO":
+            out["UNDO"] = {"avail": f[1] == "1", "label": f[2], "n": int(f[3]), "ok": int(f[4]), "files": int(f[5])}
+        elif f[0] == "UNDOITEM":
+            out["UNDOITEM"][f[1]] = (f[2] == "1", f[3])
+        elif f[0] == "CACHEHITS":
+            out["CACHEHITS"] = int(f[1])
+    return out
+
+
+INT = os.path.join(ROOT, "storage", "emulated", "0", "Roms")
+SD = os.path.join(ROOT, "storage", SD_ID, "Roms")
+LEFT = {n for n, e in EXP.items() if e["sys"] is None}
+
+print("== recognizing every download (from its contents)")
+dld = fresh()
+start = tree(dld)
+s = host("scan")
+check("scan runs", s["rc"] == 0, s["raw"][-300:])
+for n, e in sorted(EXP.items()):
+    it = s["DL"].get(n)
+    if e["sys"] is None:
+        check("%-20s stays (not recognized / can't unpack)" % n, it is not None and it["kind"] in ("skip", "archive"), str(it))
+    else:
+        check("%-20s -> %s" % (n, e["sys"]), it is not None and it["sys"] == e["sys"], str(it))
+check("unrecognized CHDs say why", "audio" in s["DL"].get("Juliett.chd", {}).get("note", "") and "compression" in s["DL"].get("Kilo.chd", {}).get("note", ""),
+      s["DL"].get("Juliett.chd", {}).get("note", "") + " | " + s["DL"].get("Kilo.chd", {}).get("note", ""))
+check("no parts of a set listed on their own", not any(".part2" in n or ".7z.002" in n for n in s["DL"]))
+
+print("== the saved archive-check cache")
+check("checks saved to archive-checks.txt", os.path.exists(os.path.join(ROOT, "data", "archive-checks.txt")))
+head = open(os.path.join(ROOT, "data", "archive-checks.txt")).readline() if os.path.exists(os.path.join(ROOT, "data", "archive-checks.txt")) else ""
+check("cache is tied to the app version", head.startswith("ROMTOOLS-CHECKS\t1\t"), head.strip())
+s2 = host("scan")
+deep = sum(1 for n in s["DL"] if n.endswith((".chd", ".7z", ".rar", ".001")))
+check("a restart reuses the saved checks (%d archives/CHDs)" % deep, s2["CACHEHITS"] >= deep, "hits=%d" % s2["CACHEHITS"])
+check("same answers from the cache", all(s2["DL"][n]["sys"] == s["DL"][n]["sys"] for n in s["DL"]))
+with open(os.path.join(dld, "Mike.7z"), "ab") as f:
+    f.write(b"\0")
+st = os.stat(os.path.join(dld, "Mike.7z"))
+os.utime(os.path.join(dld, "Mike.7z"), (st.st_atime - 60, st.st_mtime - 60))   # not "still downloading"
+host("scan")
+lines = [l.split("\t") for l in open(os.path.join(ROOT, "data", "archive-checks.txt")).read().splitlines()[1:]]
+mike = [l for l in lines if len(l) > 2 and l[1] == "Mike.7z"]
+check("a changed archive is checked again", mike and mike[-1][2] == str(os.path.getsize(os.path.join(dld, "Mike.7z"))), str(mike))
+
+print("== Sort now, then Undo")
+dld = fresh()
+s = host("sortonly")
+check("sort runs", s["rc"] == 0, s["raw"][-300:])
+left = set(os.listdir(dld))
+check("only the unrecognized ones are left in Downloads", left == LEFT, "left: %s" % sorted(left - LEFT))
+sdt = tree(SD)
+for n, e in sorted(EXP.items()):
+    if e["sys"] is None:
+        continue
+    files = {os.path.basename(k): v for k, v in sdt.items() if k.split(os.sep)[0] == e["sys"]}
+    ok = all(files.get(k) == v for k, v in e["files"].items())
+    check("%-20s landed in SD/%s byte-exact" % (n, e["sys"]), ok, "have %s" % sorted(files)[:6])
+check("readme/nfo extras weren't copied", not any(k.endswith((".txt", ".nfo")) for k in sdt))
+check("the already-present ROM wasn't duplicated", not any("nestest (1)" in k for k in sdt))
+kept = os.listdir(os.path.join(INT, "_Processed Archives")) if os.path.isdir(os.path.join(INT, "_Processed Archives")) else []
+check("unpacked archives kept in _Processed Archives", {"Mike.7z", "Romeo.part3.rar", "November.7z.004"} <= set(kept), str(sorted(kept)))
+check("sort written to the move journal", os.path.exists(os.path.join(ROOT, "data", "move-journal.txt")))
+u = s["UNDO"]
+nsorted = len([n for n, e in EXP.items() if e["sys"]])
+check("undo offered for the whole sort", u and u["avail"] and u["label"] == "Sort now" and u["n"] == nsorted and u["ok"] == nsorted, str(u))
+s = host("undo")
+check("undo runs", s["rc"] == 0, s["raw"][-300:])
+check("Downloads is back exactly as it was (names and contents)", tree(dld) == start, "diff: %s" % sorted(set(tree(dld).items()) ^ set(start.items()))[:4])
+check("nothing left on the SD card", tree(SD) == {}, str(sorted(tree(SD))[:5]))
+check("nothing left on internal storage but the log", set(tree(INT)) <= {"sort-log.txt"}, str(sorted(tree(INT))[:5]))
+check("emptied unpack folders removed", not os.path.isdir(os.path.join(SD, "saturn", "Romeo")))
+check("the undone sort isn't offered again", s["UNDO"] is not None and not s["UNDO"]["avail"], str(s["UNDO"]))
+check("undo logged", any("back in Downloads" in l for l in s["LOG"]))
+s = host("scan")
+check("put-back downloads are held from auto-sort", all(s["DL"][n]["held"] for n, e in EXP.items() if e["sys"]), str([n for n, e in EXP.items() if e["sys"] and not s["DL"][n]["held"]]))
+shutil.copy2(os.path.join(HERE, "fixtures", "roms", "thumb.gba"), os.path.join(dld, "new-download.gba"))
+st = os.stat(os.path.join(dld, "new-download.gba"))
+os.utime(os.path.join(dld, "new-download.gba"), (st.st_atime - 60, st.st_mtime - 60))
+s = host("auto")
+check("auto-sort takes a new download but not the put-back ones", os.path.exists(os.path.join(SD, "gba", "new-download.gba")) and os.path.exists(os.path.join(dld, "arm.gba")) and os.path.exists(os.path.join(dld, "Mike.7z")),
+      str(sorted(os.listdir(dld)))[:200])
+s = host("sortonly")
+check("Sort now still sorts them", os.path.exists(os.path.join(SD, "gba", "arm.gba")) and not os.path.exists(os.path.join(dld, "arm.gba")))
+check("the hold is dropped once they're sorted", not os.path.exists(os.path.join(ROOT, "data", "held.txt")) or "arm.gba" not in open(os.path.join(ROOT, "data", "held.txt")).read())
+
+print("== Undo only puts back what is unchanged")
+dld = fresh()
+host("sortonly")
+with open(os.path.join(SD, "gba", "arm.gba"), "ab") as f:
+    f.write(b"changed")
+s = host("scan")
+ok_, why = s["UNDOITEM"].get("arm.gba", (True, ""))
+check("a ROM changed after sorting is flagged", not ok_ and "changed" in why, why)
+s = host("undo")
+check("...and left where it is", os.path.exists(os.path.join(SD, "gba", "arm.gba")) and not os.path.exists(os.path.join(dld, "arm.gba")))
+check("...while everything else goes back", os.path.exists(os.path.join(dld, "nestest.nes")) and os.path.exists(os.path.join(dld, "Mike.7z")))
+
+print("== Undo with 'Delete .rar/.7z after unpacking' on")
+dld = fresh(files=["Mike.7z", "nestest.nes"])
+host("sortonly", env={"DELARC": "1"})
+s = host("scan", env={"DELARC": "1"})
+check("an unpacked archive that was deleted can't be undone", s["UNDOITEM"].get("Mike.7z", (True, ""))[0] is False, str(s["UNDOITEM"]))
+host("undo", env={"DELARC": "1"})
+check("its unpacked ROM is kept", os.path.exists(os.path.join(SD, "gba", "thumb.gba")))
+check("the loose ROM goes back", os.path.exists(os.path.join(dld, "nestest.nes")))
+
+print("== free-space check (SD card nearly full)")
+dld = fresh()
+small = {"ROMTOOLS_SPLIT_SD": "1", "ROMTOOLS_FAKE_FREE_SD": str((64 << 20) + 40000)}
+s = host("scan", env=small)
+check("big download marked 'not enough space'", s["DL"]["Charlie.chd"]["nofit"] and s["DL"]["Charlie.chd"]["need"] == os.path.getsize(os.path.join(dl, "Charlie.chd")), str(s["DL"]["Charlie.chd"]))
+check("small one fits", not s["DL"]["nestest.nes"]["nofit"], str(s["DL"]["nestest.nes"]))
+check("an unpack needs its unpacked size", s["DL"]["Uniform.7z"]["need"] > os.path.getsize(os.path.join(dl, "Uniform.7z")), str(s["DL"]["Uniform.7z"]))
+s = host("sortonly", env=small)
+check("it is skipped, with the reason logged", os.path.exists(os.path.join(dld, "Charlie.chd")) and any(l.startswith("Skipped Charlie.chd: not enough space") for l in s["LOG"]))
+check("what fits is still sorted", os.path.exists(os.path.join(SD, "nes", "nestest.nes")))
+s = host("scan")
+check("same drive: moves need no extra space", s["DL"]["Charlie.chd"]["need"] == 0, str(s["DL"]["Charlie.chd"]))
+
+print("== crash recovery from the move journal")
+dld = fresh(files=["nestest.nes"])
+os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
+os.makedirs(os.path.join(SD, "nes"), exist_ok=True)
+src, dst = os.path.join(dld, "nestest.nes"), os.path.join(SD, "nes", "nestest.nes")
+open(dst + ".partial_sync", "wb").write(b"half a copy")
+open(os.path.join(ROOT, "data", "move-journal.txt"), "w").write("B\t100\t100\tSort now\nI\tnestest.nes\nP\t%s\t%s\n" % (src, dst))
+s = host("scan")
+check("the half-copied file is removed", not os.path.exists(dst + ".partial_sync"))
+check("the original is untouched", sha(src) == sha(os.path.join(dl, "nestest.nes")))
+check("and it's logged", any("interrupted move" in l for l in s["LOG"]), str(s["LOG"][-3:]))
+
+print("== every screen renders (top and bottom screen, sanitizers on)")
+dld = fresh()
+host("sortonly")
+for f in ("Lima.zip", "Charlie.chd", "Uniform.7z"):
+    shutil.copy2(os.path.join(dl, f), os.path.join(dld, f))
+shots = os.path.join(T, "shots")
+shutil.rmtree(shots, ignore_errors=True)
+os.makedirs(shots)
+for mode in ("shots", "shots2"):
+    r = subprocess.run([os.path.abspath(HOST), ROOT, mode], cwd=shots, capture_output=True, text=True, timeout=600,
+                       env=dict(os.environ, ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000)))
+    check("%s renders" % mode, r.returncode == 0, r.stderr[-400:])
+need = ["top_preview.ppm", "bottom_preview.ppm", "top_undo.ppm", "bottom_undo.ppm", "top_activity_undo.ppm", "bottom_sort.ppm", "top_settings.ppm"]
+check("new screens written", all(os.path.getsize(os.path.join(shots, f)) > 100000 for f in need if os.path.exists(os.path.join(shots, f))) and all(os.path.exists(os.path.join(shots, f)) for f in need))
+
+print()
+if failures:
+    print("%d check%s FAILED:" % (len(failures), "" if len(failures) == 1 else "s"))
+    for f in failures:
+        print("  - " + f)
+    sys.exit(1)
+print("All checks passed.")

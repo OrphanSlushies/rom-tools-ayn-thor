@@ -1,0 +1,65 @@
+{
+ "test_read_format_rar.rar": {
+  "files": {
+   "test.txt": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2",
+   "testdir/test.txt": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar.rar"
+  ]
+ },
+ "test_read_format_rar_compress_best.rar": {
+  "files": {
+   "LibarchiveAddingTest.html": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad",
+   "testdir/LibarchiveAddingTest.html": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad",
+   "testdir/test.txt": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar_compress_best.rar"
+  ]
+ },
+ "test_read_format_rar_filter.rar": {
+  "files": {
+   "bsdcat.exe": "a961532b3a196e0b2c0126ad6f35d511c9fdfeadacbe78a1b15dc221251ad9a2"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar_filter.rar"
+  ]
+ },
+ "test_read_format_rar_multi_lzss_blocks.rar": {
+  "files": {
+   "multi_lzss_blocks_test.txt": "49a84a381599f749f93beaf486f3d661883d45659d9f46bfde9d34f72644f208"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar_multi_lzss_blocks.rar"
+  ]
+ },
+ "test_read_format_rar_multivolume.part0001.rar": {
+  "files": {
+   "LibarchiveAddingTest.html": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad",
+   "ppmd_lzss_conversion_test.txt": "a0b8a5130c56577e61620f3f51ae29478a4c5251f1ed575cec73455fc9b485ea",
+   "testdir/LibarchiveAddingTest.html": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad",
+   "testdir/test.txt": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar_multivolume.part0001.rar",
+   "test_read_format_rar_multivolume.part0002.rar",
+   "test_read_format_rar_multivolume.part0003.rar",
+   "test_read_format_rar_multivolume.part0004.rar"
+  ]
+ },
+ "test_read_format_rar_ppmd_lzss_conversion.rar": {
+  "files": {
+   "ppmd_lzss_conversion_test.txt": "a0b8a5130c56577e61620f3f51ae29478a4c5251f1ed575cec73455fc9b485ea"
+  },
+  "unrar_ok": true,
+  "vols": [
+   "test_read_format_rar_ppmd_lzss_conversion.rar"
+  ]
+ }
+}

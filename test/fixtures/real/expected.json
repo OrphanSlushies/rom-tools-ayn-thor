@@ -1,0 +1,147 @@
+{
+ "Alpha.chd": {
+  "files": {
+   "Alpha.chd": "e04a5a483f4bee3dc12253ef57ec78634378b677cfae9dd98b5196c51c669ba1"
+  },
+  "sys": "psx"
+ },
+ "Bravo.chd": {
+  "files": {
+   "Bravo.chd": "a8b124fe056f66b0a0179d37d7f01491cdb3276c1981471ec42c89c89218c42a"
+  },
+  "sys": "psx"
+ },
+ "Charlie.chd": {
+  "files": {
+   "Charlie.chd": "e3b7f9f5ee94f99fea2fedbf1883df20c95f14ebc2c1556b706649fca6100486"
+  },
+  "sys": "psx"
+ },
+ "Delta.chd": {
+  "files": {
+   "Delta.chd": "08ec2039450727b4a11685b177c1ad7a66a4bd61c7b2083e4519ce4ca2b4d8ca"
+  },
+  "sys": "saturn"
+ },
+ "Echo.chd": {
+  "files": {
+   "Echo.chd": "c85ef6c60b84703051be7a702d03ec712756d4349c0b4bd9374102ac357d8223"
+  },
+  "sys": "segacd"
+ },
+ "Foxtrot.chd": {
+  "files": {
+   "Foxtrot.chd": "1b0314ce56fdec6ac2ac3e7365848291b9f1968937eafb5e7bde39dae6308f5f"
+  },
+  "sys": "3do"
+ },
+ "Golf.chd": {
+  "files": {
+   "Golf.chd": "c67a7a22c03c52c44dc3d3f368e286460c80d8181b6c220ef01659fe7f7f6c12"
+  },
+  "sys": "dreamcast"
+ },
+ "Hotel.chd": {
+  "files": {
+   "Hotel.chd": "4b5a12ef92ef681d9947a93cd84b936aebe13e39e33bc7e580ccd74ac4c8fd23"
+  },
+  "sys": "ps2"
+ },
+ "India.chd": {
+  "files": {
+   "India.chd": "9a41548f6edd039922b65eb6468048d43e0c83e4397c97001ae7ae339ae1f756"
+  },
+  "sys": "psp"
+ },
+ "Juliett.chd": {
+  "files": {},
+  "sys": null
+ },
+ "Kilo.chd": {
+  "files": {},
+  "sys": null
+ },
+ "Lima.zip": {
+  "files": {
+   "Lima.zip": "af628dacffe124a67640c67519e7d1d81b30603c5ba914c1dc154e114b2257a6"
+  },
+  "sys": "n64"
+ },
+ "Mike.7z": {
+  "files": {
+   "thumb.gba": "b5cb2291df4ab314b31c598acd9bff2ccfa0b38efff29daadfe97422ce369b67"
+  },
+  "sys": "gba"
+ },
+ "November.7z.001": {
+  "files": {
+   "CPUADD-copy.z64": "eeae7f56e932386659bdebdfd33d5e4221832d1807523218a6cd6db0b9fb0526"
+  },
+  "sys": "n64"
+ },
+ "Oscar.7z": {
+  "files": {
+   "nestest.nes": "f67d55fd6b3cf0bad1cc85f1df0d739c65b53e79cecb7fea8f77ec0eadab0004"
+  },
+  "sys": "nes"
+ },
+ "Papa.rar": {
+  "files": {
+   "arm-copy.gba": "77ee88662552bdc885c1080c0172ff119d54db791bd73b21808cf1ff1fe5b40e"
+  },
+  "sys": "gba"
+ },
+ "Quebec.rar": {
+  "files": {
+   "Quebec.gb": "8c5e12f41e0ba5bbca796944f92ffe6de28809198682c4332e38d1b3cf56fcf2"
+  },
+  "sys": "gb"
+ },
+ "Romeo.part1.rar": {
+  "files": {
+   "Romeo.bin": "9ed0b31170cf4ce17c8c101a6d06a8a9f7613643a0862043435cb4c2f3c3569f"
+  },
+  "sys": "saturn"
+ },
+ "Sierra.part001.rar": {
+  "files": {
+   "Sierra.bin": "7084e8d639aa1862b3bf545a06d337239bcd33369ac2e8b7b3a9253d5c21bced"
+  },
+  "sys": "psx"
+ },
+ "Tango.rar": {
+  "files": {
+   "Tango A.gba": "77ee88662552bdc885c1080c0172ff119d54db791bd73b21808cf1ff1fe5b40e",
+   "Tango B.gba": "b5cb2291df4ab314b31c598acd9bff2ccfa0b38efff29daadfe97422ce369b67"
+  },
+  "sys": "gba"
+ },
+ "Uniform.7z": {
+  "files": {
+   "Uniform.bin": "7084e8d639aa1862b3bf545a06d337239bcd33369ac2e8b7b3a9253d5c21bced"
+  },
+  "sys": "psx"
+ },
+ "Victor.rar": {
+  "files": {},
+  "sys": null
+ },
+ "arm.gba": {
+  "files": {
+   "arm.gba": "77ee88662552bdc885c1080c0172ff119d54db791bd73b21808cf1ff1fe5b40e"
+  },
+  "sys": "gba"
+ },
+ "cpu_instrs.gb": {
+  "files": {
+   "cpu_instrs.gb": "8c5e12f41e0ba5bbca796944f92ffe6de28809198682c4332e38d1b3cf56fcf2"
+  },
+  "sys": "gb"
+ },
+ "nestest.nes": {
+  "files": {
+   "nestest.nes": "f67d55fd6b3cf0bad1cc85f1df0d739c65b53e79cecb7fea8f77ec0eadab0004"
+  },
+  "sys": "nes"
+ }
+}

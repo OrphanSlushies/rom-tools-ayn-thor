@@ -1,0 +1,7 @@
+# private signing key: never publish it (anyone with it could sign updates that replace yours)
+keys/
+# build output and test leftovers
+build/
+__pycache__/
+# Google's Android toolchain, unpacked by tools/get_toolchain.py (large; download it yourself)
+toolchain/

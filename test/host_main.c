@@ -1,0 +1,199 @@
+/* Desktop test run: real engine on a fake storage tree, frames written as PPM files. */
+#include "../app/ui.h"
+#include "../app/engine.h"
+#include <stdio.h>
+void plat_request_access(void) {}
+static void wait_idle(void)
+{
+    for (int i = 0; i < 400; i++)
+    {
+        usleep(30000);
+        pthread_mutex_lock(&E.mu);
+        bool busy = E.prog.busy;
+        pthread_mutex_unlock(&E.mu);
+        if (!busy && i > 10) { break; }
+    }
+}
+static UiState *cur;
+static int SC = 1;   /* HD_SCALE=2: render at twice the size (3840x2160 / 2480x2160) */
+static void shot(int w, int h, const char *name)
+{
+    w *= SC; h *= SC;
+    Canvas c = { calloc((size_t)w * h, 4), w, h, w, 0, 0, w, h };
+    for (int i = 0; i < 4; i++) { if (!ui_frame(cur, &c)) { break; } }
+    FILE *f = fopen(name, "wb");
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int i = 0; i < w * h; i++) { uint32_t v = c.px[i]; fputc(v & 255, f); fputc((v >> 8) & 255, f); fputc((v >> 16) & 255, f); }
+    fclose(f);
+    free(c.px);
+}
+int main(int argc, char **argv)
+{
+    const char *root = argv[1], *mode = argc > 2 ? argv[2] : "shots";
+    if (getenv("HD_SCALE")) { SC = atoi(getenv("HD_SCALE")); if (SC < 1) { SC = 1; } }
+    if (getenv("SYSLIGHT")) { g_sys_dark = false; }   /* render as if Android were in light mode */
+    char p[1024];
+    snprintf(p, sizeof p, "%s/data", root); mkdir(p, 0755);
+    engine_start(p);
+    wait_idle();
+    pthread_mutex_lock(&E.mu);
+    /* the mock storage tree lives under <root>/storage (STORAGE_ROOT must be <root>/storage for the SD card) */
+    snprintf(E.cfg.downloads, MAXP, "%s/storage/emulated/0/Download", root);
+    snprintf(E.cfg.int_roms, MAXP, "%s/storage/emulated/0/Roms", root);
+    E.cfg.sd_roms[0] = 0;
+    E.cfg.auto_sort = !strcmp(mode, "shots") || !strcmp(mode, "showcase");
+    E.cfg.extract_zips = false;
+    E.cfg.delete_archives = getenv("DELARC") != NULL;
+    E.cfg.move_unknown = getenv("MOVEUNK") != NULL;
+    E.cfg.sort_apks = getenv("SORTAPK") != NULL;
+    engine_refresh();
+    engine_scan_library();
+    pthread_mutex_unlock(&E.mu);
+    wait_idle(); usleep(300000); wait_idle();
+
+    if (!strcmp(mode, "showcase"))
+    {
+        pthread_mutex_lock(&E.mu);
+        static const char *lines[] = {
+            "Auto-sort on",
+            "Super Mario Advance 4 - Super Mario Bros. 3 (USA).gba  ->  SD card / gba",
+            "Chrono Trigger (USA).zip  ->  SD card / snes",
+            "The Legend of Zelda - Tears of the Kingdom [0100F2C0115B6000][v0].nsp  ->  Internal / switch",
+            "Pokemon Ruby Version (USA).7z  (unpacked, 1 file)  ->  SD card / gba",
+            "Final Fantasy VII (USA) (Disc 1) PSX.7z  (unpacked, 2 files)  ->  SD card / psx",
+            "Crash Bandicoot (USA) PSX.chd  ->  SD card / psx",
+            "Mario Kart 8 Deluxe [NSP].rar  (unpacked, 1 file)  ->  Internal / switch",
+            "Mystery Download 2.bin  ->  Internal / _Unsorted",
+            "gba: moved 3 files to the SD card",
+            "Sorted 9 files.",
+            "Metroid Prime (USA).rvz  ->  SD card / gc",
+        };
+        for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) { engine_log("%s", lines[i]); }
+        E.sorted_count = 10;
+        Progress *p = &E.prog;
+        p->busy = true; p->indeterminate = false; p->area = PA_SORT;
+        snprintf(E.cfg.sd_roms, MAXP, "/storage/3A1F-0C42/Roms");   /* as on the device, not the test folder */
+        snprintf(p->label, sizeof p->label, "Auto-sorting new downloads");
+        snprintf(p->detail, sizeof p->detail, "Metroid Prime 2 - Echoes (USA).part1.rar");
+        p->total = 1468006400LL; p->done = 917504000LL; p->files_total = 3; p->files_done = 1;
+        p->t0 = now_s() - 11.2;
+        pthread_mutex_unlock(&E.mu);
+        UiState *top = cur = ui_new(), *bot = ui_new();
+        ui_set_screens(top, 2, 0, true); ui_set_screens(bot, 2, 1, true);
+        ui_open_page(top, 0); shot(1920, 1080, "show_top_sort.ppm");
+        ui_open_page(top, 2); shot(1920, 1080, "show_top_activity.ppm");
+        ui_open_page(top, 1); shot(1920, 1080, "show_top_library.ppm");
+        cur = bot;
+        ui_open_page(bot, 1); shot(1240, 1080, "show_bottom_library.ppm");
+        ui_open_page(bot, 0); shot(1240, 1080, "show_bottom_sort.ppm");
+        pthread_mutex_lock(&E.mu); p->busy = false; pthread_mutex_unlock(&E.mu);
+        pthread_mutex_lock(&E.mu); ui_debug_open(bot, 1, 2); pthread_mutex_unlock(&E.mu); shot(1240, 1080, "show_bottom_unpack.ppm");
+        ui_key(bot, K_B); shot(1240, 1080, "/dev/null");
+        ui_set_screens(bot, 2, 1, false);
+        pthread_mutex_lock(&E.mu); ui_debug_open(bot, 5, 0); pthread_mutex_unlock(&E.mu); shot(1240, 1080, "show_bottom_screens.ppm");
+        cur = top;
+        ui_open_page(top, 3);
+        ui_pointer(top, P_DOWN, 1300 * SC, 950 * SC); shot(1920, 1080, "/dev/null");
+        for (int k = 1; k <= 20; k++) { ui_pointer(top, P_MOVE, 1300 * SC, (950 - k * 32) * SC); }
+        ui_pointer(top, P_UP, 1300 * SC, 310 * SC);
+        shot(1920, 1080, "show_top_settings.ppm");
+        return 0;
+    }
+    if (!strcmp(mode, "auto"))
+    {
+        /* auto-sort as on the device (app open and visible) for a few seconds, then the log */
+        pthread_mutex_lock(&E.mu); E.cfg.auto_sort = true; E.visible = true; pthread_mutex_unlock(&E.mu);
+        usleep(6000000); wait_idle();
+        pthread_mutex_lock(&E.mu); E.visible = false;
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
+    if (!strcmp(mode, "scan") || !strcmp(mode, "sortonly") || !strcmp(mode, "undo"))
+    {
+        /* scan: the downloads list as the app sees it; sortonly: Sort now; undo: Undo last sort.
+           Each prints the activity log, then the downloads list and the undo summary */
+        if (strcmp(mode, "scan"))
+        {
+            pthread_mutex_lock(&E.mu);
+            if (!strcmp(mode, "undo")) { engine_undo_last(); } else { engine_sort_all(); }
+            pthread_mutex_unlock(&E.mu);
+            usleep(300000); wait_idle(); usleep(200000); wait_idle();
+        }
+        pthread_mutex_lock(&E.mu); engine_refresh(); pthread_mutex_unlock(&E.mu);
+        usleep(300000); wait_idle();
+        pthread_mutex_lock(&E.mu);
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        static const char *kinds[] = { "rom", "extract", "unsorted", "wait", "archive", "part", "unpack", "parts", "skip", "ignore" };
+        for (int i = 0; i < E.ndl; i++)
+        {
+            DlItem *it = &E.dl[i];
+            printf("DL\t%s\t%s\t%s\t%s\t%lld\t%d\t%s\t%d\n", it->name, kinds[it->kind], it->sys >= 0 ? g_systems[it->sys].folder : "-",
+                   it->storage == ST_SD ? "sd" : "int", it->need, it->nofit, it->note, it->held);
+        }
+        printf("UNDO\t%d\t%s\t%d\t%d\t%d\n", E.undo.avail, E.undo.label, E.undo.nitems, E.undo.nok, E.undo.nfiles);
+        for (int i = 0; i < E.undo.nitems && i < UNDO_MAX; i++) { printf("UNDOITEM\t%s\t%d\t%s\n", E.undo.items[i].name, E.undo.items[i].ok, E.undo.items[i].why); }
+        printf("CACHEHITS\t%d\n", g_cache_hits);
+        printf("SD\t%s\n", E.cfg.sd_roms);
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
+    if (!strcmp(mode, "shots2"))
+    {
+        /* the new 1.6 screens: sort preview and undo, on both screens */
+        const int W[2] = { 1920, 1240 }; const char *nm[2] = { "top", "bottom" };
+        for (int sidx = 0; sidx < 2; sidx++)
+        {
+            UiState *ui = cur = ui_new();
+            ui_set_screens(ui, 2, sidx, true);
+            char f[256];
+            ui_open_page(ui, 0); shot(W[sidx], 1080, "/dev/null");
+            pthread_mutex_lock(&E.mu); ui_debug_open(ui, 6, 0); pthread_mutex_unlock(&E.mu);
+            snprintf(f, sizeof f, "%s_preview.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null");
+            snprintf(f, sizeof f, "%s_sortlist.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            ui_open_page(ui, 2); snprintf(f, sizeof f, "%s_activity_undo.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            pthread_mutex_lock(&E.mu); ui_debug_open(ui, 7, 0); pthread_mutex_unlock(&E.mu);
+            snprintf(f, sizeof f, "%s_undo.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null");
+            ui_open_page(ui, 3); ui_pointer(ui, P_DOWN, W[sidx] * 0.7f * SC, 950 * SC); shot(W[sidx], 1080, "/dev/null");
+            for (int k = 1; k <= 12; k++) { ui_pointer(ui, P_MOVE, W[sidx] * 0.7f * SC, (950 - k * 32) * SC); }
+            ui_pointer(ui, P_UP, W[sidx] * 0.7f * SC, 566 * SC);
+            snprintf(f, sizeof f, "%s_settings_sorting.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        }
+        return 0;
+    }
+    if (!strcmp(mode, "sort"))
+    {
+        pthread_mutex_lock(&E.mu); engine_sort_all(); pthread_mutex_unlock(&E.mu);
+        usleep(300000); wait_idle();
+        pthread_mutex_lock(&E.mu); engine_fix_folder("gba"); pthread_mutex_unlock(&E.mu);
+        usleep(300000); wait_idle();
+        pthread_mutex_lock(&E.mu);
+        for (int i = 0; i < E.log_count; i++) { printf("%s\n", log_line(i)); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
+    pthread_mutex_lock(&E.mu); engine_log("Auto-sort on"); engine_log("Pokemon - Emerald Version (USA, Europe).gba  ->  SD card / gba"); engine_log("Sorted 1 file."); pthread_mutex_unlock(&E.mu);
+    const int W[2] = { 1920, 1240 }; const char *nm[2] = { "top", "bottom" };
+    for (int sidx = 0; sidx < 2; sidx++)
+    {
+        UiState *ui = cur = ui_new();
+        ui_set_screens(ui, 2, sidx, true);
+        char f[256];
+        ui_open_page(ui, 0); snprintf(f, sizeof f, "%s_sort.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_open_page(ui, 1); snprintf(f, sizeof f, "%s_library.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_open_page(ui, 2); snprintf(f, sizeof f, "%s_activity.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_open_page(ui, 3); snprintf(f, sizeof f, "%s_settings.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_pointer(ui, P_DOWN, W[sidx] * 0.7f * SC, 950 * SC); shot(W[sidx], 1080, "/dev/null");
+        for (int k = 1; k <= 20; k++) { ui_pointer(ui, P_MOVE, W[sidx] * 0.7f * SC, (950 - k * 32) * SC); }
+        ui_pointer(ui, P_UP, W[sidx] * 0.7f * SC, 310 * SC);
+        snprintf(f, sizeof f, "%s_settings2.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_open_page(ui, 0); pthread_mutex_lock(&E.mu); ui_debug_open(ui, 1, 2); pthread_mutex_unlock(&E.mu); snprintf(f, sizeof f, "%s_item.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        pthread_mutex_lock(&E.mu); ui_debug_open(ui, 2, 0); pthread_mutex_unlock(&E.mu); snprintf(f, sizeof f, "%s_picksys.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+        ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null"); ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null");
+        ui_set_screens(ui, 2, sidx, false);
+        pthread_mutex_lock(&E.mu); ui_debug_open(ui, 5, 0); pthread_mutex_unlock(&E.mu); snprintf(f, sizeof f, "%s_screens.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+    }
+    return 0;
+}
