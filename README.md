@@ -28,6 +28,8 @@
 
 **Tells you what went wrong.** If ROM Tools ever crashes, it shows the details on the next launch and saves them to `Documents/ROM Tools crash report.txt`, ready to attach to an issue. Archives it skips say why, too: tap one to see what's inside.
 
+**Two looks.** Choose the style in Settings > Look: **Clean** (flat cards, the look of ROM Tools for PC) or **Glass** (the Glass UI kit: frosted glass panels over a soft colour field, glass buttons and glowing progress bars). Both come in light and dark, and switching is instant.
+
 **Easy on the battery.** ROM Tools only draws when something on screen changes. It runs at 60 Hz by default, even on the 120 Hz top screen (you can turn on 120 Hz scrolling in Settings).
 
 **Touch or controller.** Everything works with touch or the Thor's buttons: D-pad to move, A to select, B to go back, L1/R1 to switch tabs, Y to sort now, and Select to switch screens.
@@ -41,7 +43,7 @@
 | ![Activity log](docs/screenshots/03-activity.png) | ![Unpack dialog](docs/screenshots/04-unpack-dialog.png) |
 | **Activity.** A running log of every file sorted, unpacked or moved. It's also saved to `Roms/sort-log.txt`. | **Unpack dialog.** Tap any download to see what's inside, where it will go and how big it is unpacked. Unpack it now, or file it under a different system. |
 | ![Screens menu](docs/screenshots/05-screens-menu.png) | ![Settings](docs/screenshots/06-settings.png) |
-| **Screens menu.** Move ROM Tools to the other screen, or open it on both. | **Settings.** Choose your folders, the SD card rule, zip and archive handling, which screen it opens on, and the theme. |
+| **Screens menu.** Move ROM Tools to the other screen, or open it on both. | **Settings.** Choose your folders, the SD card rule, zip and archive handling, which screen it opens on, the style (Clean or Glass) and light or dark. |
 
 ## Install
 

@@ -11,8 +11,8 @@
 #    certificate (tools/release-cert.sha256), so every APK can update the installed app.
 set -e
 cd "$(dirname "$0")"
-VERSION=1.6.1
-CODE=22
+VERSION=1.7.0
+CODE=23
 . tools/toolchain.sh
 toolchain_report
 [ -f keys/release-key.pem ] || { echo "keys/release-key.pem is missing: the APK must be signed with the release key"; exit 1; }
@@ -29,7 +29,7 @@ if [ -n "$NDK_SYSROOT" ]; then
 else
   CF="$CF -ffreestanding -fbuiltin -nostdlibinc -Iapp/shim"
 fi
-for f in app/gfx.c app/engine.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/android_main.c app/romui.c build/font_data.c; do
+for f in app/gfx.c app/engine.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/glass.c app/android_main.c app/romui.c build/font_data.c; do
   clang $CF -c "$f" -o "build/obj/$(basename "$f" .c).o"
 done
 if [ -n "$NDK_SYSROOT" ]; then

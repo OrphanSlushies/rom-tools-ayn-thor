@@ -46,6 +46,7 @@ int main(int argc, char **argv)
     E.cfg.delete_archives = getenv("DELARC") != NULL;
     E.cfg.move_unknown = getenv("MOVEUNK") != NULL;
     E.cfg.sort_apks = getenv("SORTAPK") != NULL;
+    E.cfg.style = getenv("GLASS") != NULL;   /* render the Glass UI Kit style */
     engine_refresh();
     engine_scan_library();
     pthread_mutex_unlock(&E.mu);
@@ -160,6 +161,14 @@ int main(int argc, char **argv)
             for (int k = 1; k <= 12; k++) { ui_pointer(ui, P_MOVE, W[sidx] * 0.7f * SC, (950 - k * 32) * SC); }
             ui_pointer(ui, P_UP, W[sidx] * 0.7f * SC, 566 * SC);
             snprintf(f, sizeof f, "%s_settings_sorting.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            /* further down: Look (Style, Appearance) */
+            for (int r = 0; r < 3; r++)
+            {
+                ui_pointer(ui, P_DOWN, W[sidx] * 0.7f * SC, 1000 * SC); shot(W[sidx], 1080, "/dev/null");
+                for (int k = 1; k <= 24; k++) { ui_pointer(ui, P_MOVE, W[sidx] * 0.7f * SC, (1000 - k * 30) * SC); }
+                ui_pointer(ui, P_UP, W[sidx] * 0.7f * SC, 280 * SC);
+            }
+            snprintf(f, sizeof f, "%s_settings_look.ppm", nm[sidx]); shot(W[sidx], 1080, f);
         }
         return 0;
     }

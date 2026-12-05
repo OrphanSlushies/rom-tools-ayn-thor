@@ -168,6 +168,105 @@ void gfx_rrect(Canvas *c, Rect r, float rad, uint32_t top, uint32_t bottom) { rr
 void gfx_rrect_stroke(Canvas *c, Rect r, float rad, float width, uint32_t argb) { rrect_core(c, r, rad, argb, argb, width); }
 void gfx_circle(Canvas *c, float cx, float cy, float rad, uint32_t argb) { rrect_core(c, rect(cx - rad, cy - rad, rad * 2, rad * 2), rad, argb, argb, 0); }
 
+/* frosted glass: blurs what's already drawn inside r (the kit's backdrop-filter: blur()). Works on a
+   copy shrunk 4x, box-blurred three times (close to a Gaussian), then stretched back with bilinear
+   filtering, so even a dialog-sized area costs only a few milliseconds. */
+void gfx_blur(Canvas *c, Rect r, float radius)
+{
+    int x0, y0, x1, y1;
+    if (!bbox(c, r.x, r.y, r.w, r.h, &x0, &y0, &x1, &y1)) { return; }
+    const int F = 4;
+    int w = (x1 - x0 + F - 1) / F, h = (y1 - y0 + F - 1) / F;
+    if (w < 2 || h < 2) { return; }
+    float *a = malloc(sizeof(float) * 3 * (size_t)w * (size_t)h), *b = malloc(sizeof(float) * 3 * (size_t)w * (size_t)h);
+    if (!a || !b) { free(a); free(b); return; }
+    for (int j = 0; j < h; j++)
+    {
+        for (int i = 0; i < w; i++)
+        {
+            float s0 = 0, s1 = 0, s2 = 0; int n = 0;
+            for (int yy = y0 + j * F; yy < y0 + j * F + F && yy < y1; yy++)
+            {
+                const uint32_t *p = c->px + (size_t)yy * c->stride;
+                for (int xx = x0 + i * F; xx < x0 + i * F + F && xx < x1; xx++) { uint32_t v = p[xx]; s0 += v & 255; s1 += (v >> 8) & 255; s2 += (v >> 16) & 255; n++; }
+            }
+            float *o = a + 3 * ((size_t)j * w + i);
+            o[0] = s0 / n; o[1] = s1 / n; o[2] = s2 / n;
+        }
+    }
+    int k = (int)(radius / F / 3.0f + 0.5f);   /* three passes of a box this wide add up to the radius */
+    if (k < 1) { k = 1; }
+    for (int pass = 0; pass < 3; pass++)
+    {
+        for (int dir = 0; dir < 2; dir++)
+        {
+            int len = dir ? h : w, lines = dir ? w : h;
+            for (int l = 0; l < lines; l++)
+            {
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    float sum = 0; int n = 0;
+                    #define AT(buf, t) (buf)[3 * (dir ? ((size_t)(t) * w + l) : ((size_t)l * w + (t))) + ch]
+                    for (int t = 0; t < k && t < len; t++) { sum += AT(a, t); n++; }
+                    for (int t = 0; t < len; t++)
+                    {
+                        if (t + k < len) { sum += AT(a, t + k); n++; }
+                        if (t - k - 1 >= 0) { sum -= AT(a, t - k - 1); n--; }
+                        AT(b, t) = sum / n;
+                    }
+                    #undef AT
+                }
+            }
+            float *tmp = a; a = b; b = tmp;
+        }
+    }
+    for (int yy = y0; yy < y1; yy++)
+    {
+        float fy = clampf((yy - y0 + 0.5f) / F - 0.5f, 0, (float)(h - 1));
+        int j0 = (int)fy, j1 = j0 + 1 < h ? j0 + 1 : j0;
+        float ty = fy - j0;
+        uint32_t *p = c->px + (size_t)yy * c->stride;
+        for (int xx = x0; xx < x1; xx++)
+        {
+            float fx = clampf((xx - x0 + 0.5f) / F - 0.5f, 0, (float)(w - 1));
+            int i0 = (int)fx, i1 = i0 + 1 < w ? i0 + 1 : i0;
+            float tx = fx - i0;
+            const float *q00 = a + 3 * ((size_t)j0 * w + i0), *q01 = a + 3 * ((size_t)j0 * w + i1);
+            const float *q10 = a + 3 * ((size_t)j1 * w + i0), *q11 = a + 3 * ((size_t)j1 * w + i1);
+            uint32_t o = 0xff000000u;
+            for (int ch = 0; ch < 3; ch++)
+            {
+                float top = q00[ch] + (q01[ch] - q00[ch]) * tx, bot = q10[ch] + (q11[ch] - q10[ch]) * tx;
+                o |= ((uint32_t)(top + (bot - top) * ty + 0.5f) & 255) << (8 * ch);
+            }
+            p[xx] = o;
+        }
+    }
+    free(a); free(b);
+}
+
+/* a filled rounded rect with a left-to-right gradient (Glass: primary buttons, progress fills, badges) */
+void gfx_rrect_h(Canvas *c, Rect r, float rad, uint32_t left, uint32_t right)
+{
+    if (left == right) { rrect_core(c, r, rad, left, left, 0); return; }
+    if (r.w <= 0 || r.h <= 0) { return; }
+    float hx = r.w * 0.5f, hy = r.h * 0.5f, cx = r.x + hx, cy = r.y + hy;
+    rad = clampf(rad, 0, minf(hx, hy));
+    int x0, y0, x1, y1;
+    if (!bbox(c, r.x - 1, r.y - 1, r.w + 2, r.h + 2, &x0, &y0, &x1, &y1)) { return; }
+    for (int y = y0; y < y1; y++)
+    {
+        float py = y + 0.5f;
+        uint32_t *p = c->px + (size_t)y * c->stride;
+        for (int x = x0; x < x1; x++)
+        {
+            float px = x + 0.5f;
+            float cov = clampf(0.5f - sd_rrect(px, py, cx, cy, hx, hy, rad), 0, 1);
+            if (cov > 0) { blend(p + x, lerp_c(left, right, clampf((px - r.x) / r.w, 0, 1)), (int)(cov * 255 + 0.5f)); }
+        }
+    }
+}
+
 void gfx_shadow(Canvas *c, Rect r, float rad, float blur, float dy, uint32_t argb)
 {
     float hx = r.w * 0.5f, hy = r.h * 0.5f, cx = r.x + hx, cy = r.y + hy + dy;

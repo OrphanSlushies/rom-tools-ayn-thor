@@ -17,14 +17,14 @@ HOSTCC=${HOSTCC:-cc}   # gcc or clang with the sanitizer runtimes
 CF="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -DHOST -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-format-truncation -Wno-stringop-truncation -Iapp"
 CORE="app/unarc.c app/un7z.c app/unrar.c app/chd.c"
 echo "== building test programs (sanitizers on)"
-"$HOSTCC" $CF "-DSTORAGE_ROOT=\"$ROOT/storage\"" app/gfx.c app/engine.c app/ui.c app/romui.c $CORE build/font_data.c test/host_main.c -o "$T/host" -lz -lpthread -lm
+"$HOSTCC" $CF "-DSTORAGE_ROOT=\"$ROOT/storage\"" app/gfx.c app/glass.c app/engine.c app/ui.c app/romui.c $CORE build/font_data.c test/host_main.c -o "$T/host" -lz -lpthread -lm
 "$HOSTCC" $CF $CORE test/t_unarc.c -o "$T/t_unarc" -lz
 "$HOSTCC" $CF $CORE test/t_chd.c -o "$T/t_chd" -lz
 # the release code must also build cleanly for the Thor (warnings are errors here too)
 . tools/toolchain.sh
 AF="--target=aarch64-linux-android30 -O2 -fno-stack-protector -Wall -Werror -Wno-unused-parameter -Iapp"
 HW="$AF -ffreestanding -fbuiltin -nostdlibinc -Iapp/shim"
-for f in app/gfx.c app/engine.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/android_main.c app/romui.c; do
+for f in app/gfx.c app/engine.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/glass.c app/android_main.c app/romui.c; do
   clang $HW -fsyntax-only "$f"
   [ -z "$NDK_SYSROOT" ] || clang $AF --sysroot="$NDK_SYSROOT" -DROMTOOLS_NDK -fsyntax-only "$f"
 done

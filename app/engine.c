@@ -398,6 +398,7 @@ static void load_settings(void)
             else if (!strcmp(k, "MoveUnknown")) { E.cfg.move_unknown = *v == '1'; }
             else if (!strcmp(k, "SortApks")) { E.cfg.sort_apks = *v == '1'; }
             else if (!strcmp(k, "Preview")) { E.cfg.preview = *v == '1'; }
+            else if (!strcmp(k, "Style")) { E.cfg.style = *v == '1'; }
             else if (!strcmp(k, "StartScreen")) { E.cfg.start_screen = (int)strtol(v, NULL, 10) & 3; }
         }
         line = nl ? nl + 1 : NULL;
@@ -408,8 +409,8 @@ void engine_save(void)
 {
     char p[MAXP], buf[5000];
     pjoin(p, sizeof p, E.data_dir, "rom-tools.ini");
-    int k = snprintf(buf, sizeof buf, "Downloads=%s\nIntRoms=%s\nSdRoms=%s\nUseSd=%d\nExtractZips=%d\nAutoSort=%d\nTheme=%d\nDeleteArchives=%d\nStartScreen=%d\nHz120=%d\nMoveUnknown=%d\nSortApks=%d\nPreview=%d\n",
-                     E.cfg.downloads, E.cfg.int_roms, E.cfg.sd_roms, E.cfg.use_sd, E.cfg.extract_zips, E.cfg.auto_sort, E.cfg.theme, E.cfg.delete_archives, E.cfg.start_screen, E.cfg.hz120, E.cfg.move_unknown, E.cfg.sort_apks, E.cfg.preview);
+    int k = snprintf(buf, sizeof buf, "Downloads=%s\nIntRoms=%s\nSdRoms=%s\nUseSd=%d\nExtractZips=%d\nAutoSort=%d\nTheme=%d\nDeleteArchives=%d\nStartScreen=%d\nHz120=%d\nMoveUnknown=%d\nSortApks=%d\nPreview=%d\nStyle=%d\n",
+                     E.cfg.downloads, E.cfg.int_roms, E.cfg.sd_roms, E.cfg.use_sd, E.cfg.extract_zips, E.cfg.auto_sort, E.cfg.theme, E.cfg.delete_archives, E.cfg.start_screen, E.cfg.hz120, E.cfg.move_unknown, E.cfg.sort_apks, E.cfg.preview, E.cfg.style);
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd >= 0) { if (write(fd, buf, (size_t)k) < 0) { } close(fd); }
 }

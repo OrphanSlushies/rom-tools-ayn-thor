@@ -278,6 +278,20 @@ for mode in ("shots", "shots2"):
     r = subprocess.run([os.path.abspath(HOST), ROOT, mode], cwd=shots, capture_output=True, text=True, timeout=600,
                        env=dict(os.environ, ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000)))
     check("%s renders" % mode, r.returncode == 0, r.stderr[-400:])
+# the Glass UI Kit style, light and dark: every screen renders, and it really looks different
+for mode in ("shots", "shots2"):
+    for light in (False, True):
+        d = os.path.join(T, "shots_glass_" + ("light" if light else "dark"))
+        os.makedirs(d, exist_ok=True)
+        env = dict(os.environ, GLASS="1", ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000))
+        if light:
+            env["SYSLIGHT"] = "1"
+        r = subprocess.run([os.path.abspath(HOST), ROOT, mode], cwd=d, capture_output=True, text=True, timeout=600, env=env)
+        check("Glass style %s renders (%s)" % (mode, "light" if light else "dark"), r.returncode == 0, r.stderr[-400:])
+gd = os.path.join(T, "shots_glass_dark")
+check("Glass screens written (preview, undo, Style switch)", all(os.path.exists(os.path.join(gd, f)) for f in ("top_sort.ppm", "top_preview.ppm", "bottom_undo.ppm", "top_settings_look.ppm")))
+if os.path.exists(os.path.join(gd, "top_sort.ppm")) and os.path.exists(os.path.join(shots, "top_sort.ppm")):
+    check("Glass looks different from Clean", open(os.path.join(gd, "top_sort.ppm"), "rb").read() != open(os.path.join(shots, "top_sort.ppm"), "rb").read())
 need = ["top_preview.ppm", "bottom_preview.ppm", "top_undo.ppm", "bottom_undo.ppm", "top_activity_undo.ppm", "bottom_sort.ppm", "top_settings.ppm"]
 check("new screens written", all(os.path.getsize(os.path.join(shots, f)) > 100000 for f in need if os.path.exists(os.path.join(shots, f))) and all(os.path.exists(os.path.join(shots, f)) for f in need))
 

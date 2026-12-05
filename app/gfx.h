@@ -16,6 +16,8 @@ void gfx_clip(Canvas *c, Rect r);           /* intersects */
 void gfx_noclip(Canvas *c);
 void gfx_fill(Canvas *c, Rect r, uint32_t argb);
 void gfx_rrect(Canvas *c, Rect r, float rad, uint32_t top, uint32_t bottom);          /* vertical gradient */
+void gfx_blur(Canvas *c, Rect r, float radius);                                        /* frosted glass: blurs what is drawn there */
+void gfx_rrect_h(Canvas *c, Rect r, float rad, uint32_t left, uint32_t right);             /* horizontal gradient */
 void gfx_rrect_stroke(Canvas *c, Rect r, float rad, float width, uint32_t argb);
 void gfx_shadow(Canvas *c, Rect r, float rad, float blur, float dy, uint32_t argb);
 void gfx_line(Canvas *c, float x0, float y0, float x1, float y1, float width, uint32_t argb);

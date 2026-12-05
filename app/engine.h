@@ -4,12 +4,13 @@
 #include "plat.h"
 
 #define MAXP 1024
-#define APP_VERSION "1.6.1"
+#define APP_VERSION "1.7.0"
 
 typedef struct {
     char downloads[MAXP], int_roms[MAXP], sd_roms[MAXP];
     bool use_sd, extract_zips, auto_sort, delete_archives;
     int theme;                   /* 0 follow Android (System), 1 Light, 2 Dark */
+    int style;                   /* 0 Clean UI Kit, 1 Glass UI Kit */
     bool move_unknown;           /* move files that aren't recognized to _Unsorted (off: leave them) */
     bool sort_apks;              /* sort .apk files into Roms/android (off: leave them to be installed) */
     bool hz120;                  /* smooth scrolling at 120 Hz on the top screen (off: 60, saves battery) */

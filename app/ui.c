@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "engine.h"
 #include "romui.h"
+#include "glass.h"
 
 bool g_has_access = true;
 const char *g_crash_report;
@@ -25,13 +26,26 @@ static bool g_dark = true;
 static romui_theme g_rt;
 static romui_metrics g_rm;
 static int g_theme_key = -1;
+/* Settings > Look > Style: the Clean UI Kit (flat cards) or the Glass UI Kit (translucent glass over a
+   colour field). Layout, sizes and behaviour are the same; only how surfaces and controls are drawn changes. */
+static bool g_glass;
+static GlassTheme GT;
 
-static void theme_use(bool dark)
+static void theme_use(bool dark, bool glass)
 {
-    if (g_theme_key == (int)dark) { return; }
-    g_theme_key = dark; g_dark = dark;
+    int key = (int)dark | (glass ? 2 : 0);
+    if (g_theme_key == key) { return; }
+    g_theme_key = key; g_dark = dark; g_glass = glass;
     g_rt = romui_theme_make(dark, 0);
     g_rm = romui_metrics_touch();
+    GT = glass_theme(dark, 1);
+    if (glass)
+    {
+        /* the Clean kit's colours that are still read directly (status dots, maker tints, tracks) */
+        g_rt.fg = GT.fg; g_rt.mut = GT.mut; g_rt.acc = GT.acc; g_rt.acc2 = GT.acc2; g_rt.acc_deep = GT.acc;
+        g_rt.good = GT.good; g_rt.warn = GT.warn; g_rt.bad = GT.bad; g_rt.track = GT.track;
+        g_rt.line = GT.line; g_rt.card = GT.glass; g_rt.card_edge = GT.line; g_rt.hover = GT.hover;
+    }
     Theme *t = &g_theme;
     t->base = g_rt.bg2; t->fg = g_rt.fg; t->mut = g_rt.mut;
     t->acc = g_rt.acc; t->acc2 = g_rt.acc2; t->deep = g_rt.acc_deep;
@@ -40,6 +54,12 @@ static void theme_use(bool dark)
     t->raised = dark ? 0xff2c2c30 : 0xfffbfbfc;            /* opaque surface for dialogs */
     t->field = g_rt.field; t->box = romui_alpha(g_rt.mut, dark ? 90 : 70);
     t->good = g_rt.good; t->warn = g_rt.warn; t->bad = g_rt.bad; t->shadow = 0xff000000;
+    if (glass)
+    {
+        t->base = dark ? 0xff0c0e15 : 0xffe8ebf4;
+        t->line = GT.line; t->hair = GT.line; t->glass = GT.glass; t->glass2 = GT.glass2; t->hover = GT.hover;
+        t->raised = GT.dialog; t->field = GT.glass; t->box = 0x597f7f7f;   /* scroll thumbs: rgba(127,127,127,.35) */
+    }
 }
 
 /* ------------------------------------------------------------------ input + focus state */
@@ -180,11 +200,18 @@ static void panel_shadow(Canvas *c, Rect r, float rad);
 /* the kit's two-tone background, with the cards' soft shadows baked in (drawn once per size and theme) */
 static void make_bg(void)
 {
-    if (g_bg && g_bgw == U.w && g_bgh == U.h && g_bgt == (const void *)(intptr_t)(g_dark ? 2 : 1)) { return; }
+    intptr_t key = (g_dark ? 2 : 1) | (g_glass ? 4 : 0);
+    if (g_bg && g_bgw == U.w && g_bgh == U.h && g_bgt == (const void *)key) { return; }
     free(g_bg);
     g_bg = malloc(sizeof(uint32_t) * (size_t)U.w * (size_t)U.h);
-    g_bgw = U.w; g_bgh = U.h; g_bgt = (const void *)(intptr_t)(g_dark ? 2 : 1);
+    g_bgw = U.w; g_bgh = U.h; g_bgt = (const void *)key;
     Canvas c = { g_bg, U.w, U.h, U.w, 0, 0, U.w, U.h };
+    if (g_glass)
+    {
+        glass_background(&c, &GT);   /* dithered itself */
+        for (int i = 0; i < 2; i++) { if (g_shadow_r[i].w > 0) { panel_shadow(&c, g_shadow_r[i], g_shadow_rad[i]); } }
+        return;
+    }
     romui_background(R(&c));
     /* soft dither so the gradient doesn't band on the AMOLED */
     uint32_t seed = 12345;
@@ -201,11 +228,16 @@ static void make_bg(void)
 }
 
 /* ------------------------------------------------------------------ drawing helpers */
-static void panel_shadow(Canvas *c, Rect r, float rad) { gfx_shadow(c, r, rad, D(5), D(1), g_dark ? 0x3c000000 : 0x16000000); }
+static void panel_shadow(Canvas *c, Rect r, float rad)
+{
+    if (g_glass) { gfx_shadow(c, r, rad, D(22), D(8), g_dark ? 0x66000000 : 0x3a000000); return; }   /* 0 30px 80px, softened */
+    gfx_shadow(c, r, rad, D(5), D(1), g_dark ? 0x3c000000 : 0x16000000);
+}
 
 /* a kit card (the big content card; its shadow is in the cached background) */
 static void panel(Canvas *c, Rect r, float rad)
 {
+    if (g_glass) { glass_panel(c, &GT, r, rad); return; }
     gfx_rrect(c, r, rad, T->glass, T->glass);
     gfx_rrect_stroke(c, r, rad, D(0.75f), T->hair);
 }
@@ -213,6 +245,7 @@ static void panel(Canvas *c, Rect r, float rad)
 /* a card inside a card: rows, settings items */
 static void card(Canvas *c, Rect r, float rad, bool hot)
 {
+    if (g_glass) { if (rad > D(16)) { rad = D(16); } glass_card(c, &GT, r, rad, hot); return; }
     if (rad > D(12)) { rad = D(12); }
     gfx_rrect(c, r, rad, hot ? T->glass2 : T->glass, hot ? T->glass2 : T->glass);
     gfx_rrect_stroke(c, r, rad, D(0.75f), T->hair);
@@ -425,6 +458,13 @@ static bool button(Canvas *c, const char *id, int idx, Rect r, const char *label
         if (pressed || focused(hid)) { gfx_rrect(c, r, D(g_rm.radius_ctrl), T->hover, T->hover); }
         fg = enabled ? T->acc : T->mut;
     }
+    else if (g_glass)
+    {
+        int gk = kind == B_PRIMARY ? GL_PRIMARY : kind == B_DANGER ? GL_DANGER : GL_NORMAL;
+        int gs = !enabled ? GL_ST_DISABLED : pressed ? GL_ST_PRESSED : GL_ST_NORMAL;
+        glass_button(c, &GT, r, gk, gs);
+        fg = glass_button_ink(&GT, gk, gs);
+    }
     else
     {
         romui_button(R(c), RR(r), "", kind == B_PRIMARY ? ROMUI_BTN_PRIMARY : kind == B_DANGER ? ROMUI_BTN_DANGER : ROMUI_BTN_NORMAL, st);
@@ -436,7 +476,7 @@ static bool button(Canvas *c, const char *id, int idx, Rect r, const char *label
     float x = r.x + (r.w - total) / 2;
     if (ic >= 0) { icon(c, ic, x + isz / 2, r.y + r.h / 2, isz, fg); x += isz + S(10); }
     text(c, ts, x, r.y + (r.h - gfx_line_h(ts)) / 2, label, fg);
-    if (focused(hid)) { focus_ring(c, r, D(g_rm.radius_ctrl)); }
+    if (focused(hid)) { focus_ring(c, r, g_glass && kind != B_QUIET ? r.h / 2 : D(g_rm.radius_ctrl)); }
     return clicked;
 }
 
@@ -462,7 +502,12 @@ static bool toggle(Canvas *c, const char *id, Rect row, const char *label, const
         text_fit(c, T_SMALL, tx, row.y + row.h / 2 + S(6), maxw, caption, T->mut, false);
     }
     else { text_fit(c, T_BODY, tx, row.y + (row.h - gfx_line_h(T_BODY)) / 2, maxw, label, T->fg, false); }
-    romui_switch(R(c), RR(sr), NULL, *v, pressed ? ROMUI_STATE_PRESSED : ROMUI_STATE_NORMAL);
+    if (g_glass)
+    {
+        float h = D(g_rm.check * 1.3f), w = h * 1.7f;
+        glass_switch(c, &GT, rect(sr.x + sr.w - w, sr.y + (sr.h - h) / 2, w, h), *v, pressed);
+    }
+    else { romui_switch(R(c), RR(sr), NULL, *v, pressed ? ROMUI_STATE_PRESSED : ROMUI_STATE_NORMAL); }
     if (focused(hid)) { focus_ring(c, row, D(12)); }
     return clicked;
 }
@@ -475,8 +520,10 @@ static romui_tone tone_of(uint32_t col)
     if (col == T->bad) { return ROMUI_TONE_BAD; }
     return ROMUI_TONE_NORMAL;
 }
+static int gl_tone(romui_tone t) { return t == ROMUI_TONE_GOOD ? GL_TONE_GOOD : t == ROMUI_TONE_WARN ? GL_TONE_WARN : t == ROMUI_TONE_BAD ? GL_TONE_BAD : t == ROMUI_TONE_ACCENT ? GL_TONE_ACCENT : GL_TONE_NORMAL; }
 static float pill_w(const char *label, romui_tone tone)
 {
+    if (g_glass) { return glass_pill_w(label, gl_tone(tone)); }
     float fs = g_rm.font[ROMUI_TEXT_SMALL];
     bool dot = tone == ROMUI_TONE_GOOD || tone == ROMUI_TONE_WARN || tone == ROMUI_TONE_BAD;
     return k_measure(0, label, fs * DPX, 400, 0) + D(fs * 1.75f + (dot ? fs : 0));
@@ -486,6 +533,7 @@ static void chip(Canvas *c, float x, float cy, const char *label, uint32_t col, 
     romui_tone tone = tone_of(col);
     float w = pill_w(label, tone), h = D(g_rm.font[ROMUI_TEXT_SMALL] * 2.1f);
     if (right_align) { x -= w; }
+    if (g_glass) { glass_pill(c, &GT, x, cy, label, gl_tone(tone)); return; }
     romui_pill(R(c), x / DPX, (cy - h / 2) / DPX, label, tone, NULL);
 }
 
@@ -496,6 +544,7 @@ static void bar(Canvas *c, Rect r, double frac, uint32_t col)
 {
     if (frac < 0) { frac = 0; }
     if (frac > 1) { frac = 1; }
+    if (g_glass) { glass_bar(c, &GT, r, frac, col == T->warn || col == T->bad, false, 0.35f); return; }
     gfx_rrect(c, r, r.h / 2, g_rt.track, g_rt.track);
     if (frac > 0) { gfx_rrect(c, rect(r.x, r.y, (float)(r.w * frac) < r.h ? r.h : (float)(r.w * frac), r.h), r.h / 2, col, col); }
 }
@@ -613,20 +662,21 @@ static void header(Canvas *c, Rect r)
         uint32_t id = hash_id("screens", 0);
         if (hit(id, b, true)) { U.modal = M_SCREENS; U.again = true; }
         bool pressed = U.down && U.input && !U.dragging && in_rect(b, U.px, U.py);
-        romui_button(R(c), RR(b), "", ROMUI_BTN_NORMAL, pressed ? ROMUI_STATE_PRESSED : ROMUI_STATE_NORMAL);
+        if (g_glass) { glass_button(c, &GT, b, GL_NORMAL, pressed ? GL_ST_PRESSED : GL_ST_NORMAL); }
+        else { romui_button(R(c), RR(b), "", ROMUI_BTN_NORMAL, pressed ? ROMUI_STATE_PRESSED : ROMUI_STATE_NORMAL); }
         icon(c, U.here == 0 ? IC_SCREENS_T : U.here == 1 ? IC_SCREENS_B : IC_SCREENS, b.x + b.w / 2, b.y + b.h / 2, S(42), U.other_open ? T->acc : T->fg);
-        if (focused(id)) { focus_ring(c, b, D(g_rm.radius_ctrl)); }
+        if (focused(id)) { focus_ring(c, b, g_glass ? b.h / 2 : D(g_rm.radius_ctrl)); }
         right = b.x - S(20);
     }
     /* version badge and status, when there's room */
     char ver[24];
     snprintf(ver, sizeof ver, "v%s", APP_VERSION);
     float fs = g_rm.font[ROMUI_TEXT_TINY];
-    float bw = k_measure(0, ver, fs * DPX, 600, 0) + D(fs * 1.45f), bh = D(fs * 1.8f);
+    float bw = g_glass ? glass_badge_w(ver) : k_measure(0, ver, fs * DPX, 600, 0) + D(fs * 1.45f), bh = D(fs * 1.8f);
     float stw = D(g_rm.font[ROMUI_TEXT_BODY] * 1.6f) + k_measure(0, st, D(g_rm.font[ROMUI_TEXT_BODY]), 400, 0);
     if (x + bw + S(24) + stw < right)
     {
-        romui_badge(R(c), x / DPX, (cy - bh / 2) / DPX, ver, NULL);
+        if (g_glass) { glass_badge(c, &GT, x, cy, ver); } else { romui_badge(R(c), x / DPX, (cy - bh / 2) / DPX, ver, NULL); }
         x += bw + S(28);
         romui_status(R(c), RR(rect(x, cy - S(30), right - x, S(60))), st, tone);
     }
@@ -637,14 +687,15 @@ static void header(Canvas *c, Rect r)
         romui_fill_circle(R(c), (x + d / 2) / DPX, cy / DPX, d * 0.29f / DPX, romui_tone_color(&g_rt, tone));
     }
     /* the tabs, one tap target per segment */
-    romui_segment(R(c), RR(seg), (const char *const *)k_pages, 4, U.page);
-    float cw = (seg.w - D(4)) / 4;
+    if (g_glass) { glass_segment(c, &GT, seg, (const char *const *)k_pages, 4, U.page); }
+    else { romui_segment(R(c), RR(seg), (const char *const *)k_pages, 4, U.page); }
+    float in = g_glass ? D(3) : D(2), cw = (seg.w - in * 2) / 4;
     for (int i = 0; i < 4; i++)
     {
-        Rect b = rect(seg.x + D(2) + cw * i, seg.y + D(2), cw, seg.h - D(4));
+        Rect b = rect(seg.x + in + cw * i, seg.y + in, cw, seg.h - in * 2);
         uint32_t id = hash_id("nav", i);
         if (hit(id, b, true)) { go_page(i); }
-        if (focused(id)) { focus_ring(c, b, D(g_rm.radius_ctrl - 1)); }
+        if (focused(id)) { focus_ring(c, b, g_glass ? b.h / 2 : D(g_rm.radius_ctrl - 1)); }
     }
 }
 
@@ -696,7 +747,8 @@ static float progress_card(Canvas *c, float x, float y, float w, int area)
     double t = now_s();
     /* the kit's progress block, beside the Stop button */
     Rect pr = rect(r.x + pad, r.y + pad, r.w - pad * 2 - bw - S(32), ph);
-    romui_progress(R(c), RR(pr), label, line, (float)frac, p->indeterminate, (float)(t - (long)t), 0);
+    if (g_glass) { glass_progress(c, &GT, pr, D(g_rm.bar_h), label, line, (float)frac, p->indeterminate, (float)(t - (long)t), false); }
+    else { romui_progress(R(c), RR(pr), label, line, (float)frac, p->indeterminate, (float)(t - (long)t), 0); }
     return h + S(20);
 }
 
@@ -1128,15 +1180,16 @@ static float folder_row(Canvas *c, int idx, float x, float y, float w, const cha
 /* the kit's segmented control with a tap target (and gamepad focus) per segment; returns the one picked or -1 */
 static int segmented(Canvas *c, const char *id, Rect r, const char *const *labels, int n, int sel)
 {
-    romui_segment(R(c), RR(r), labels, n, sel);
-    float cw = (r.w - D(4)) / n;
+    if (g_glass) { glass_segment(c, &GT, r, labels, n, sel); }
+    else { romui_segment(R(c), RR(r), labels, n, sel); }
+    float in = g_glass ? D(3) : D(2), cw = (r.w - in * 2) / n;
     int res = -1;
     for (int i = 0; i < n; i++)
     {
-        Rect b = rect(r.x + D(2) + cw * i, r.y + D(2), cw, r.h - D(4));
+        Rect b = rect(r.x + in + cw * i, r.y + in, cw, r.h - in * 2);
         uint32_t hid = hash_id(id, i);
         if (hit(hid, b, true)) { res = i; }
-        if (focused(hid)) { focus_ring(c, b, D(g_rm.radius_ctrl - 1)); }
+        if (focused(hid)) { focus_ring(c, b, g_glass ? b.h / 2 : D(g_rm.radius_ctrl - 1)); }
     }
     return res;
 }
@@ -1197,6 +1250,21 @@ static void page_settings(Canvas *c, Rect cr)
     }
     text(c, T_TINY, x + S(4), y, "LOOK", T->mut); y += gfx_line_h(T_TINY) + S(12);
     {
+        /* Style: the Clean UI Kit or the Glass UI Kit, switched live */
+        Rect row = rect(x, y, w, th);
+        card(c, row, S(22), false);
+        float segw = w * 0.46f;
+        if (segw > S(560)) { segw = S(560); }
+        float maxw = w - segw - S(84);
+        text_fit(c, T_BODY, row.x + S(28), row.y + row.h / 2 - gfx_line_h(T_BODY) + S(2), maxw, "Style", T->fg, false);
+        text_fit(c, T_SMALL, row.x + S(28), row.y + row.h / 2 + S(6), maxw, "Flat cards, or frosted glass over colour", T->mut, false);
+        static const char *const styles[2] = { "Clean", "Glass" };
+        float sh = D(g_rm.seg_h) + S(4);
+        int k = segmented(c, "style", rect(row.x + row.w - S(24) - segw, row.y + (row.h - sh) / 2, segw, sh), styles, 2, E.cfg.style == 1);
+        if (k >= 0 && k != E.cfg.style) { E.cfg.style = k; engine_save(); engine_log(k ? "Style: Glass" : "Style: Clean"); U.again = true; }
+        y += th + S(14);
+    }
+    {
         /* Appearance: Light / System / Dark (System follows Android's dark mode) */
         Rect row = rect(x, y, w, th);
         card(c, row, S(22), false);
@@ -1229,11 +1297,12 @@ static void page_settings(Canvas *c, Rect cr)
 /* ------------------------------------------------------------------ modals */
 static Rect modal_frame(Canvas *c, float w, float h)
 {
-    gfx_fill(c, rect(0, 0, (float)U.w, (float)U.h), g_dark ? 0x99000000 : 0x47000000);
+    gfx_fill(c, rect(0, 0, (float)U.w, (float)U.h), g_glass ? (g_dark ? 0x73000000 : 0x40000000) : (g_dark ? 0x99000000 : 0x47000000));
     if (w > U.w - S(60)) { w = U.w - S(60); }
     if (h > U.h - S(60)) { h = U.h - S(60); }
     Rect r = rect((U.w - w) / 2, (U.h - h) / 2, w, h);
     float rad = D(g_rm.radius_card);
+    if (g_glass) { glass_dialog(c, &GT, r, D(22)); return r; }
     gfx_shadow(c, r, rad, D(24), D(8), g_dark ? 0x80000000 : 0x30000000);
     gfx_rrect(c, r, rad, T->raised, T->raised);
     gfx_rrect_stroke(c, r, rad, D(0.75f), T->hair);
@@ -1892,7 +1961,14 @@ void ui_pointer(UiState *ui, int action, float x, float y)
     if (action == P_MOVE)
     {
         if (!U.dragging && (__builtin_fabsf(y - U.sy) > S(18) || __builtin_fabsf(x - U.sx) > S(30))) { U.dragging = true; }
-        if (U.dragging && U.drag_sc) { U.drag_sc->off -= dy; U.drag_sc->follow_end = false; }
+        if (U.dragging && U.drag_sc)
+        {
+            Scroll *d = U.drag_sc;
+            float maxo = d->content - d->view_h;
+            d->off -= dy; d->follow_end = false;
+            if (d->off > maxo) { d->off = maxo > 0 ? maxo : 0; }   /* never drawn past the ends */
+            if (d->off < 0) { d->off = 0; }
+        }
         return;
     }
     if (action == P_UP && !U.dragging) { U.tap = true; U.tx = U.sx; U.ty = U.sy; }
@@ -1999,6 +2075,11 @@ static void scroll_anim(Scroll *s, float dt)
 {
     if (s->vel == 0 || U.down) { return; }
     s->off += s->vel * dt;
+    /* stop at the ends here, before the frame is drawn, so a fast fling never shows a frame past the end */
+    float maxo = s->content - s->view_h;
+    if (maxo < 0) { maxo = 0; }
+    if (s->off > maxo) { s->off = maxo; s->vel = 0; return; }
+    if (s->off < 0) { s->off = 0; s->vel = 0; return; }
     float decay = __builtin_expf(-3.2f * dt);
     s->vel *= decay;
     if (__builtin_fabsf(s->vel) < 20) { s->vel = 0; }
@@ -2033,8 +2114,9 @@ bool ui_frame(UiState *ui, Canvas *c)
     if (U.u > 2.0f) { U.u = 2.0f; }
     U.wide = (float)U.w / (float)U.h >= 1.45f;
     gfx_set_scale(U.u);
-    theme_use(E.cfg.theme == 2 || (E.cfg.theme == 0 && g_sys_dark));
+    theme_use(E.cfg.theme == 2 || (E.cfg.theme == 0 && g_sys_dark), E.cfg.style == 1);
     DPX = 2.0f * U.u;
+    GT.dp = DPX;
     U.anim = false;
     U.again = false;
     U.nfoc = 0;
