@@ -984,10 +984,18 @@ static void jrec_deleted(const char *src) { if (g_jfd >= 0) { jline("X\t%s\n", j
 /* Moves a file or folder. Into an existing folder it merges: a file that is already there with the
    same contents is treated as done (the source copy is removed); a different file of the same name is kept
    under a new name. Nothing at the destination is ever overwritten. */
+static bool same_file(const char *a, const char *b)
+{
+    struct stat x, y;
+    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
 static int move_merge(const char *src, const char *dst)
 {
     struct stat st;
     if (stat(src, &st) != 0) { return -1; }
+    /* already there (the same path, or the same file by another name, e.g. "GBA" vs "gba" on storage that
+       ignores case): nothing to move. Without this the "same contents" check below would delete it. */
+    if (same_file(src, dst)) { return 0; }
     if (S_ISDIR(st.st_mode))
     {
         if (!exists(dst))
@@ -1979,6 +1987,7 @@ static int sort_item(const Settings *cfg, bool sd_ok, DlItem *it, int force_sys)
                 DIR *d = opendir(staging);
                 struct dirent *e;
                 char a[MAXP], b[MAXP];
+                int placed = 0;
                 while (d && (e = readdir(d)))
                 {
                     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
@@ -1992,9 +2001,12 @@ static int sort_item(const Settings *cfg, bool sd_ok, DlItem *it, int force_sys)
                         long long tb = 0; int tf = 0;
                         tree_size(t, &tb, &tf);
                         g_jmode = JM_UNPACK; jrec_done(a, t, is_dir(t) ? tb : fsize(t)); g_jmode = JM_OFF;
+                        placed++;
                     }
                 }
                 if (d) { closedir(d); }
+                /* only readmes, pictures or text inside: nothing was unpacked, so the zip must not be deleted */
+                if (rc == 0 && placed == 0) { rc = -3; }
             }
             remove_tree(staging);
             char parent[MAXP];
@@ -2008,7 +2020,8 @@ static int sort_item(const Settings *cfg, bool sd_ok, DlItem *it, int force_sys)
                 return 0;
             }
             if (rc == -2) { return -2; }
-            say(true, "Could not extract %s; moving the zip instead", it->name);
+            if (rc == -3) { say(true, "%s has no game files inside; moving the zip as it is", it->name); }
+            else { say(true, "Could not extract %s; moving the zip instead", it->name); }
         }
         else { say(true, "Could not read %s as a zip; moving it as it is", it->name); }
     }
@@ -2194,6 +2207,11 @@ static void move_entry(const char *folder, int st, const char *name, const char 
     pjoin(src, sizeof src, d, name);
     pjoin(d, sizeof d, storage_base(&cfg, to_st), to_folder);
     pjoin(dst, sizeof dst, d, name);
+    if ((st == to_st && !strcasecmp(folder, to_folder)) || same_file(src, dst))
+    {
+        say(true, "%s is already in %s / %s", name, to_st == ST_SD ? "SD card" : "Internal", to_folder);
+        return;
+    }
     long long b = 0; int f = 0;
     tree_size(src, &b, &f);
     prog_begin("Moving", b, f, false);

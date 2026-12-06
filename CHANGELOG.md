@@ -2,6 +2,12 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.7.1: safety fixes
+
+- Fixed: in the Library, **Move to which system?** with the system the file or folder was already in deleted it (a folder lost every file inside). Moving something to where it already is now does nothing and says so, also when the folder name differs only in capitals (`GBA` and `gba`).
+- Fixed: filing a `.zip` by hand under a system, with **Unzip** on, deleted the zip when it held only pictures, text or readmes. It's now filed as it is.
+- 5 new automated checks for these (135 in all).
+
 ## 1.7.0: two looks
 
 ![The Clean and Glass styles side by side](docs/screenshots/looks-clean-vs-glass.png)

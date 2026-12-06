@@ -10,6 +10,8 @@
 
 ## What's new
 
+**1.7.1: safety fixes.** Two ways the app could delete a file by mistake are fixed (see the [changelog](CHANGELOG.md)).
+
 **1.7.0: two looks.** Pick **Clean** or **Glass** in Settings > Look. Both work in light and dark, and switching is instant.
 
 ![The Clean and Glass styles side by side](docs/screenshots/looks-clean-vs-glass.png)

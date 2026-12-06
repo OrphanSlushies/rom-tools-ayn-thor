@@ -266,6 +266,29 @@ check("the half-copied file is removed", not os.path.exists(dst + ".partial_sync
 check("the original is untouched", sha(src) == sha(os.path.join(dl, "nestest.nes")))
 check("and it's logged", any("interrupted move" in l for l in s["LOG"]), str(s["LOG"][-3:]))
 
+print("== moving something to where it already is")
+dld = fresh(files=[])
+g = os.path.join(INT, "gba")
+os.makedirs(os.path.join(g, "Pack"))
+open(os.path.join(g, "game.gba"), "wb").write(b"a ROM")
+open(os.path.join(g, "Pack", "a.gba"), "wb").write(b"another ROM")
+s = host("moveself")
+check("a file moved to its own system is kept", os.path.exists(os.path.join(g, "game.gba")), str(s["LOG"][-3:]))
+check("a folder moved to its own system keeps its files", os.path.exists(os.path.join(g, "Pack", "a.gba")), str(s["LOG"][-3:]))
+check("...and it says so", any("already in" in l for l in s["LOG"]), str(s["LOG"][-3:]))
+
+print("== filing a zip with no game files inside")
+dld = fresh(files=[])
+import zipfile
+with zipfile.ZipFile(os.path.join(dld, "pics.zip"), "w") as z:
+    z.writestr("cover.jpg", b"x" * 5000)
+    z.writestr("info.txt", b"hello")
+st = os.stat(os.path.join(dld, "pics.zip"))
+os.utime(os.path.join(dld, "pics.zip"), (st.st_atime - 3600, st.st_mtime - 3600))
+s = host("fileas")
+check("the zip isn't deleted", os.path.exists(os.path.join(dld, "pics.zip")) or os.path.exists(os.path.join(SD, "gba", "pics.zip")), str(s["LOG"][-3:]))
+check("it's filed as it is", os.path.exists(os.path.join(SD, "gba", "pics.zip")), str(s["LOG"][-3:]))
+
 print("== every screen renders (top and bottom screen, sanitizers on)")
 dld = fresh()
 host("sortonly")

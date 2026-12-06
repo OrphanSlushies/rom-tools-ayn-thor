@@ -181,6 +181,24 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&E.mu);
         return 0;
     }
+    if (!strcmp(mode, "moveself") || !strcmp(mode, "fileas"))
+    {
+        /* moveself: Library > a file and a folder in gba > "Move to which system?" > GBA (where they already are)
+           fileas: Downloads > pics.zip > "File it under..." > GBA, with "Unzip" on */
+        pthread_mutex_lock(&E.mu);
+        if (!strcmp(mode, "moveself"))
+        {
+            engine_move_entry("gba", ST_INT, "game.gba", "gba", ST_INT);
+            engine_move_entry("gba", ST_INT, "Pack", "GBA", ST_INT);
+        }
+        else { E.cfg.extract_zips = true; engine_sort_one("pics.zip", sys_by_folder("gba")); }
+        pthread_mutex_unlock(&E.mu);
+        usleep(300000); wait_idle(); usleep(200000); wait_idle();
+        pthread_mutex_lock(&E.mu);
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
     if (!strcmp(mode, "shots2"))
     {
         /* the new 1.6 screens: sort preview and undo, on both screens */
