@@ -2,6 +2,15 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.8.1: Storage fixes
+
+- Fixed: ™ and some other symbols in game names (Kirby™ Star Allies) showed as `?`. Letters such as ł, ő, œ, š and ž now show too.
+- Fixed: "1 files" now says "1 file", here and in the other places it could happen.
+- In a console's folder, **Updates**, DLC, mods and similar folders show as folders instead of games without box art.
+- A folder named with a Switch title ID (like `01007EF00011E000`, where mods, cheats or save data go) shows as a **game data folder** instead of a game without box art.
+- A console folder's header counts games (`16 games`) instead of every file inside it.
+- 2 new automated checks (169 in all).
+
 ## 1.8.0: Storage, box art, and deleting files
 
 ![Box art and the Storage page on both screens](docs/screenshots/hero-both-screens.png)

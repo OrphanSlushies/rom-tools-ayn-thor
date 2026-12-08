@@ -10,6 +10,8 @@
 
 ## What's new
 
+**1.8.1: Storage fixes.** ™ and other symbols in game names show properly, **Updates** and Switch title-ID folders no longer show up as games, and "1 files" is now "1 file".
+
 **1.8.0: Storage, box art, and deleting files.** A new **Storage** tab shows how full internal storage and the SD card are. Open either one to see every folder inside and how big it is. Open a console's folder and every game is listed by name with its file size and its box art from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Anything you don't need can be deleted from there, after a clear confirmation, and every deletion is listed on the Activity page.
 
 | | |

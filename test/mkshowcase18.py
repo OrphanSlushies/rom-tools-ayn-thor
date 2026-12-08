@@ -58,6 +58,8 @@ for fn, gb in [("The Legend of Zelda - Tears of the Kingdom [0100F2C0115B6000][v
     sparse(os.path.join(INT, "Roms", "switch", fn), int(gb * GB))
 for fn, gb in [("Tears of the Kingdom [0100F2C0115B6800][v393216] Update.nsp", 1.9), ("Mario Kart 8 Deluxe [0100152000022800][v1966080] Update.nsp", 4.1)]:
     sparse(os.path.join(INT, "Roms", "switch", "Updates", fn), int(gb * GB))
+sparse(os.path.join(INT, "Roms", "switch", "Kirby\u2122 Star Allies [01007E3006DDA000][v0].nsp"), int(2.9 * GB))
+sparse(os.path.join(INT, "Roms", "switch", "01007EF00011E000", "cheats.txt"), 5 * 1024)
 sparse(os.path.join(INT, "Download", "Firmware.22.5.0.zip"), 380 * MB)
 sparse(os.path.join(INT, "Download", "Pokemon - Emerald Version (USA, Europe).zip"), 7 * MB)
 for i in range(40):

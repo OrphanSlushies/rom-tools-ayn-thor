@@ -2441,6 +2441,28 @@ void pretty_path(char *out, size_t n, const char *path)
     scpy(out, b, n);
 }
 
+/* what a folder inside a console's folder is: FK_GAME (a game kept in its own folder, which gets
+   box art), FK_EXTRAS (Updates, DLC, mods, media and the like) or FK_TITLE_ID (a 16-digit Switch
+   title ID: mods, cheats or save data, not a game you can open) */
+int folder_kind(const char *name)
+{
+    static const char *const extras[] = {
+        "update", "updates", "dlc", "dlcs", "updates and dlc", "updates & dlc", "update and dlc",
+        "mods", "mod", "cheats", "saves", "save", "savedata", "save data", "patches", "patch",
+        "media", "images", "manuals", "videos", "downloaded_media", "covers", "artwork", "screenshots",
+        "music", "extras", "bios", "firmware", "keys", "backup", "backups", "temp", "tmp", "atmosphere", 0 };
+    if (!name || !name[0] || name[0] == '.' || name[0] == '_') { return FK_EXTRAS; }
+    for (int i = 0; extras[i]; i++) { if (!strcasecmp(name, extras[i])) { return FK_EXTRAS; } }
+    int k = 0;
+    for (; name[k]; k++)
+    {
+        char ch = name[k];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) { break; }
+    }
+    if (k == 16 && !name[k] && name[0] == '0' && name[1] == '1') { return FK_TITLE_ID; }
+    return FK_GAME;
+}
+
 void game_name(char *out, size_t n, const char *file)
 {
     scpy(out, file, n);

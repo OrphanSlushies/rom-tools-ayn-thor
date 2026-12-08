@@ -291,7 +291,7 @@ int main(int argc, char **argv)
         }
         pthread_mutex_lock(&E.mu);
         printf("BRPATH\t%s\t%d\n", E.br_path, E.br_games);
-        for (int i = 0; i < E.nbr; i++) { char g[300]; game_name(g, sizeof g, E.br[i].name); printf("BR\t%s\t%d\t%d\t%lld\t%d\t%s\t%s\n", E.br[i].name, E.br[i].dir, E.br[i].sized, E.br[i].bytes, E.br[i].files, E.br[i].sys >= 0 ? g_systems[E.br[i].sys].folder : "-", g); }
+        for (int i = 0; i < E.nbr; i++) { char g[300]; game_name(g, sizeof g, E.br[i].name); printf("BR\t%s\t%d\t%d\t%lld\t%d\t%s\t%s\t%d\n", E.br[i].name, E.br[i].dir, E.br[i].sized, E.br[i].bytes, E.br[i].files, E.br[i].sys >= 0 ? g_systems[E.br[i].sys].folder : "-", g, E.br[i].dir ? folder_kind(E.br[i].name) : 0); }
         for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
         for (int i = 0; i < E.ndels; i++) { printf("DEL\t%s\t%lld\t%d\t%d\n", E.dels[i].path, E.dels[i].bytes, E.dels[i].files, E.dels[i].ok); }
         pthread_mutex_unlock(&E.mu);
@@ -355,6 +355,7 @@ int main(int argc, char **argv)
             { bot, 1240, "@sd/Roms/snes", 0, "show_bottom_storage_games.ppm" },
             { bot, 1240, "@in", 1, "show_bottom_storage_internal.ppm" },
             { bot, 1240, NULL, 0, "show_bottom_storage.ppm" },
+            { top, 1920, "@in/Roms/switch", 0, "show_top_storage_switch.ppm" },
         };
         for (size_t k = 0; k < sizeof v / sizeof v[0]; k++)
         {

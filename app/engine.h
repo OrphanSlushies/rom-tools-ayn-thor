@@ -4,7 +4,7 @@
 #include "plat.h"
 
 #define MAXP 1024
-#define APP_VERSION "1.8.0"
+#define APP_VERSION "1.8.1"
 
 typedef struct {
     char downloads[MAXP], int_roms[MAXP], sd_roms[MAXP];
@@ -108,6 +108,8 @@ const char *storage_root(int st);
 bool deletable_path(const char *path, char *why, size_t n);
 /* "Pokemon Emerald (USA)" from "Pokemon Emerald (USA).gba": the game's name without the file type */
 void game_name(char *out, size_t n, const char *file);
+enum { FK_GAME, FK_EXTRAS, FK_TITLE_ID };
+int folder_kind(const char *name);
 /* "SD card / Roms / gba" from "/storage/XXXX-XXXX/Roms/gba" (and "Internal storage / ..." for internal) */
 void pretty_path(char *out, size_t n, const char *path);                 /* puts the files of the last sort back where they came from */
 extern int g_cache_hits;                      /* archive/disc checks answered from the saved cache (tests) */

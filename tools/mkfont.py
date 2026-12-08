@@ -19,8 +19,14 @@ SIZES = {
     "semi": [16, 19, 22, 24, 25, 26, 28, 30, 31, 34, 38, 46, 54, 56, 64],
 }
 EXTRA = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x2190, 0x2191,
-         0x2192, 0x2193, 0x2713, 0x2715, 0x00D7, 0x2212, 0x25B2, 0x25BC, 0x25CF, 0x2605]
-CHARS = list(range(32, 127)) + list(range(160, 256)) + EXTRA
+         0x2192, 0x2193, 0x2713, 0x2715, 0x00D7, 0x2212, 0x25B2, 0x25BC, 0x25CF, 0x2605,
+         0x2122, 0x2120, 0x2032, 0x2033, 0x201E, 0x2039, 0x203A, 0x2116, 0x20AC]
+# game names: Latin Extended-A (Pokémon is already in Latin-1; this adds ł, ő, œ, š, ž and friends)
+EXTRA += list(range(0x100, 0x180))
+CHARS = sorted(set(list(range(32, 127)) + list(range(160, 256)) + EXTRA))   # sorted: the app looks glyphs up by binary search
+
+
+assert CHARS == sorted(CHARS), "the app finds glyphs by binary search"
 
 
 def bake(key, size, cmap):

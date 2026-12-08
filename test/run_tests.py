@@ -300,7 +300,7 @@ def hostp(mode, *paths):
         if f[0] == "CAN":
             out["CAN"][f[1]] = (f[2] == "1", f[3])
         elif f[0] == "BR":
-            out["BR"][f[1]] = {"dir": f[2] == "1", "sized": f[3] == "1", "bytes": int(f[4]), "files": int(f[5]), "sys": f[6], "game": f[7]}
+            out["BR"][f[1]] = {"dir": f[2] == "1", "sized": f[3] == "1", "bytes": int(f[4]), "files": int(f[5]), "sys": f[6], "game": f[7], "kind": int(f[8])}
         elif f[0] == "BRPATH":
             out["BRPATH"] = (f[1], f[2] == "1")
         elif f[0] == "LOG":
@@ -335,6 +335,17 @@ check("Roms on the SD card lists its console folders", set(s["BR"]) == {"gba", "
 check("...with each folder's size and file count", s["BR"].get("gba", {}).get("bytes") == 800000 and s["BR"].get("psx", {}).get("bytes") == 900000 and s["BR"]["psx"]["files"] == 2, str(s["BR"]))
 s = hostp("browse", os.path.join(SD, "gba"))
 check("a console folder lists its games by name with their size", s["BRPATH"] and s["BRPATH"][1] and s["BR"].get("Metroid Fusion (USA).gba", {}).get("game") == "Metroid Fusion (USA)" and s["BR"]["Metroid Fusion (USA).gba"]["bytes"] == 500000, str(s["BR"]))
+sw = os.path.join(INT, "switch")
+for rel, size in (("Updates/Game v1.2 update.nsp", 3000), ("01007EF00011E000/cheats.txt", 50),
+                  ("Big Adventure (USA)/game.xci", 9000), ("Kirby\u2122 Star Allies [0100A8E016236000].nsp", 7000)):
+    p = os.path.join(sw, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(b"n" * size)
+s = hostp("browse", sw)
+kinds = {k: v["kind"] for k, v in s["BR"].items() if v["dir"]}
+check("in a console folder, Updates and title-ID folders aren't treated as games", kinds == {"Updates": 1, "01007EF00011E000": 2, "Big Adventure (USA)": 0}, str(s["BR"]))
+check("...and names with \u2122 keep it", s["BR"].get("Kirby\u2122 Star Allies [0100A8E016236000].nsp", {}).get("game") == "Kirby\u2122 Star Allies [0100A8E016236000]", str(list(s["BR"])))
+shutil.rmtree(sw)
 s = hostp("browse", os.path.join(IROOT, "Movies"))
 check("links are left out of the list", set(s["BR"]) == {"clip.mp4"}, str(s["BR"]))
 s = hostp("browse", away)

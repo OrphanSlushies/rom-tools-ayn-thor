@@ -930,7 +930,7 @@ static void page_library(Canvas *c, Rect cr)
     }
     char sub[160], sz[32];
     fmt_size(sz, sizeof sz, (double)total_b);
-    snprintf(sub, sizeof sub, "%d system%s  ·  %d files  ·  %s", nvis, nvis == 1 ? "" : "s", total_files, sz);
+    snprintf(sub, sizeof sub, "%d system%s  ·  %d file%s  ·  %s", nvis, nvis == 1 ? "" : "s", total_files, total_files == 1 ? "" : "s", sz);
     float y = page_header(c, cr, "Library", E.lib_valid ? sub : "Reading…", bw + S(20));
     float x = cr.x + S(40), w = cr.w - S(80);
 
@@ -1051,7 +1051,7 @@ static void page_folder(Canvas *c, Rect cr)
     for (int i = 0; i < E.ndir; i++) { files += E.dir[i].files; b += E.dir[i].bytes; }
     char sz[32];
     fmt_size(sz, sizeof sz, (double)b);
-    if (E.dir_valid && !strcmp(E.dir_folder, U.folder)) { snprintf(sub, sizeof sub, "%s  ·  %d items  ·  %d files  ·  %s", U.folder, E.ndir, files, sz); }
+    if (E.dir_valid && !strcmp(E.dir_folder, U.folder)) { snprintf(sub, sizeof sub, "%s  ·  %d item%s  ·  %d file%s  ·  %s", U.folder, E.ndir, E.ndir == 1 ? "" : "s", files, files == 1 ? "" : "s", sz); }
     else { snprintf(sub, sizeof sub, "%s  ·  reading…", U.folder); }
     Rect hc = rect(cr.x + bw + S(20), cr.y, cr.w - bw - S(20), cr.h);
     float y = page_header(c, hc, s >= 0 ? sys_title(s) : U.folder, sub, 0);
@@ -1085,7 +1085,7 @@ static void page_folder(Canvas *c, Rect cr)
         text_fit(c, T_BODY, tx, r.y + S(16), maxw, game, T->fg, true);
         char meta[400], a[32];
         fmt_size(a, sizeof a, (double)d->bytes);
-        if (d->dir) { snprintf(meta, sizeof meta, "Folder  ·  %d files  ·  %s", d->files, a); }
+        if (d->dir) { snprintf(meta, sizeof meta, "Folder  ·  %d file%s  ·  %s", d->files, d->files == 1 ? "" : "s", a); }
         else if (s >= 0) { snprintf(meta, sizeof meta, "%s  ·  %s", a, d->name); }
         else { snprintf(meta, sizeof meta, "%s", a); }
         text_fit(c, T_SMALL, tx, r.y + S(16) + gfx_line_h(T_BODY) + S(4), maxw, meta, T->mut, false);
@@ -1299,6 +1299,7 @@ static void games_grid(Canvas *c, float x, float y, float w, float bottom, int s
         char full[MAXP], why[160], game[300];
         snprintf(full, sizeof full, "%s/%s", U.br_path, d->name);
         if (d->dir) { snprintf(game, sizeof game, "%s", d->name); } else { game_name(game, sizeof game, d->name); }
+        int kind = d->dir ? folder_kind(d->name) : FK_GAME;
         uint32_t id = hash_id("gtile", i);
         row_bg(c, r, id);
         bool can = deletable_path(full, why, sizeof why);
@@ -1324,8 +1325,15 @@ static void games_grid(Canvas *c, float x, float y, float w, float bottom, int s
         }
         /* the cover, fitted into the square above the name; a placeholder with the console's tag until then */
         Rect cv = rect(r.x + pad, r.y + pad, coverh, coverh);
-        const ArtImg *im = art_cover(sys, d->name);
-        if (im && im->w > 0 && im->h > 0)
+        const ArtImg *im = kind == FK_GAME ? art_cover(sys, d->name) : NULL;
+        if (kind != FK_GAME)
+        {
+            /* Updates, DLC, mods or a title-ID folder: a folder, not a game, so no box art */
+            gfx_rrect(c, cv, S(18), argb_a(T->acc, 22), argb_a(T->acc, 10));
+            icon(c, IC_FOLDER, cv.x + cv.w / 2, cv.y + cv.h * 0.42f, S(96), T->acc);
+            text_center(c, T_TINY, rect(cv.x, cv.y + cv.h * 0.62f, cv.w, cv.h * 0.2f), kind == FK_TITLE_ID ? "Game data folder" : "Folder", T->mut);
+        }
+        else if (im && im->w > 0 && im->h > 0)
         {
             float k = cv.w / im->w < cv.h / im->h ? cv.w / im->w : cv.h / im->h;
             float iw = im->w * k, ih = im->h * k;
@@ -1345,7 +1353,7 @@ static void games_grid(Canvas *c, float x, float y, float w, float bottom, int s
         text_fit(c, T_BODY, r.x + pad, ny, r.w - pad * 2, game, T->fg, false);
         char a[32], meta[80];
         fmt_size(a, sizeof a, (double)d->bytes);
-        if (d->dir) { snprintf(meta, sizeof meta, "%s  ·  %d files", d->sized ? a : "…", d->files); } else { snprintf(meta, sizeof meta, "%s", a); }
+        if (d->dir) { snprintf(meta, sizeof meta, "%s  ·  %d file%s", d->sized ? a : "…", d->files, d->files == 1 ? "" : "s"); } else { snprintf(meta, sizeof meta, "%s", a); }
         text_fit(c, T_SMALL, r.x + pad, dbr.y + (db - gfx_line_h(T_SMALL)) / 2, r.w - pad * 2 - (can ? db + S(8) : 0), meta, T->mut, false);
     }
     scroll_end(c, &sc_br, rows * (th + gap));
@@ -1376,12 +1384,13 @@ static void page_storage(Canvas *c, Rect cr)
     else { snprintf(title, sizeof title, "%s", nm); }
     char where[MAXP], sub[MAXP + 120];
     pretty_path(where, sizeof where, U.br_path);
-    long long tb = 0; int tf = 0;
-    if (br_here()) { for (int i = 0; i < E.nbr; i++) { tb += E.br[i].bytes; tf += E.br[i].files; } }
+    long long tb = 0;
+    int ng = 0;
+    if (br_here()) { for (int i = 0; i < E.nbr; i++) { tb += E.br[i].bytes; if (!E.br[i].dir || folder_kind(E.br[i].name) == FK_GAME) { ng++; } } }
     char sz[32];
     fmt_size(sz, sizeof sz, (double)tb);
     if (!br_here()) { snprintf(sub, sizeof sub, "%s  ·  reading…", where); }
-    else if (E.br_games) { snprintf(sub, sizeof sub, "%s  ·  %d game file%s  ·  %s%s", where, tf, tf == 1 ? "" : "s", E.br_sizing ? "at least " : "", sz); }
+    else if (E.br_games) { snprintf(sub, sizeof sub, "%s  ·  %d game%s  ·  %s%s", where, ng, ng == 1 ? "" : "s", E.br_sizing ? "at least " : "", sz); }
     else { snprintf(sub, sizeof sub, "%s  ·  %d item%s  ·  %s%s", where, E.nbr, E.nbr == 1 ? "" : "s", E.br_sizing ? "at least " : "", sz); }
     Rect hc = rect(cr.x + bw + S(20), cr.y, cr.w - bw - sw - S(40), cr.h);
     float y = page_header(c, hc, title, sub, 0);
