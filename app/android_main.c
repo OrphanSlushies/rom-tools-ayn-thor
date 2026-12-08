@@ -2,6 +2,7 @@
    work (engine worker). The NDK's declarations are written out here because the build uses no SDK. */
 #include "ui.h"
 #include "engine.h"
+#include "art.h"
 
 /* ------------------------------------------------------------------ NDK declarations
    With the official NDK (ROMTOOLS_NDK, set by build_android.sh when its sysroot is found) the real
@@ -35,6 +36,9 @@ typedef void *jstring;
 typedef void *jmethodID;
 typedef unsigned char jboolean;
 typedef int32_t jint;
+typedef int64_t jlong;
+typedef int8_t jbyte;
+typedef jint jsize;
 typedef union { jboolean z; int8_t b; uint16_t c; int16_t s; jint i; int64_t j; float f; double d; jobject l; } jvalue;
 typedef const struct JNINativeInterface *JNIEnv;
 typedef const struct JNIInvokeInterface *JavaVM;
@@ -47,7 +51,10 @@ struct JNINativeInterface {
     jobject (*ExceptionOccurred)(JNIEnv *);                                         /* 15 */
     void (*ExceptionDescribe)(JNIEnv *);                                            /* 16 */
     void (*ExceptionClear)(JNIEnv *);                                               /* 17 */
-    void *slots18_22[5];
+    void *slot18;
+    jint (*PushLocalFrame)(JNIEnv *, jint);                                         /* 19 */
+    jobject (*PopLocalFrame)(JNIEnv *, jobject);                                    /* 20 */
+    void *slots21_22[2];
     void (*DeleteLocalRef)(JNIEnv *, jobject);                                      /* 23 */
     void *slots24_29[6];
     jobject (*NewObjectA)(JNIEnv *, jclass, jmethodID, const jvalue *);              /* 30 */
@@ -60,7 +67,9 @@ struct JNINativeInterface {
     jboolean (*CallBooleanMethodA)(JNIEnv *, jobject, jmethodID, const jvalue *);   /* 39 */
     void *slots40_50[11];
     jint (*CallIntMethodA)(JNIEnv *, jobject, jmethodID, const jvalue *);           /* 51 */
-    void *slots52_62[11];
+    void *slots52_53[2];
+    jlong (*CallLongMethodA)(JNIEnv *, jobject, jmethodID, const jvalue *);         /* 54 */
+    void *slots55_62[8];
     void (*CallVoidMethodA)(JNIEnv *, jobject, jmethodID, const jvalue *);           /* 63 */
     void *slots64_112[49];
     jmethodID (*GetStaticMethodID)(JNIEnv *, jclass, const char *, const char *);    /* 113 */
@@ -74,7 +83,15 @@ struct JNINativeInterface {
     jint (*GetArrayLength)(JNIEnv *, jobject);                                      /* 171 */
     void *slot172;
     jobject (*GetObjectArrayElement)(JNIEnv *, jobject, jint);                      /* 173 */
-    void *slots174_227[54];
+    void *slots174_175[2];
+    jobject (*NewByteArray)(JNIEnv *, jsize);                                       /* 176 */
+    void *slots177_178[2];
+    jobject (*NewIntArray)(JNIEnv *, jsize);                                        /* 179 */
+    void *slots180_199[20];
+    void (*GetByteArrayRegion)(JNIEnv *, jobject, jsize, jsize, jbyte *);           /* 200 */
+    void *slots201_202[2];
+    void (*GetIntArrayRegion)(JNIEnv *, jobject, jsize, jsize, jint *);             /* 203 */
+    void *slots204_227[24];
     jboolean (*ExceptionCheck)(JNIEnv *);                                           /* 228 */
 };
 
@@ -173,6 +190,13 @@ _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallBooleanMethodA)
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallIntMethodA) == 51 * 8, "jni 51");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, GetArrayLength) == 171 * 8, "jni 171");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, GetObjectArrayElement) == 173 * 8, "jni 173");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, PushLocalFrame) == 19 * 8, "jni 19");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, PopLocalFrame) == 20 * 8, "jni 20");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, CallLongMethodA) == 54 * 8, "jni 54");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, NewByteArray) == 176 * 8, "jni 176");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, NewIntArray) == 179 * 8, "jni 179");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, GetByteArrayRegion) == 200 * 8, "jni 200");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, GetIntArrayRegion) == 203 * 8, "jni 203");
 
 #define PKG "com.romtools.thor"
 #define LOG(...) __android_log_print(4, "RomTools", __VA_ARGS__)
@@ -421,6 +445,199 @@ void plat_request_access(void)
         it = new_intent_action(env, "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION", NULL);
         if (it) { start_activity(in, it, NULL); }
     }
+}
+
+/* ------------------------------------------------------------------ network and pictures (art.c)
+   Called from the art thread: it is attached to Java once, and each call frees its Java objects. */
+static JavaVM *g_vm;
+
+static JNIEnv *thread_env(void)
+{
+    JNIEnv *env = NULL;
+    if (!g_vm) { return NULL; }
+    if ((*g_vm)->GetEnv(g_vm, (void **)&env, 0x00010006) == 0 && env) { return env; }
+    if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != 0) { return NULL; }
+    return env;
+}
+
+/* the method, or NULL (any exception cleared) */
+static jmethodID method(JNIEnv *env, jclass c, const char *name, const char *sig, bool is_static)
+{
+    if (!c) { return NULL; }
+    jmethodID m = is_static ? (*env)->GetStaticMethodID(env, c, name, sig) : (*env)->GetMethodID(env, c, name, sig);
+    return jni_ok(env) ? m : NULL;
+}
+
+int plat_fetch(const char *url, const char *dest, void (*progress)(long long, long long))
+{
+    JNIEnv *env = thread_env();
+    if (!env || (*env)->PushLocalFrame(env, 32) != 0) { return -1; }
+    int rc = -1, fd = -1;
+    jvalue v[3];
+    jclass uc = (*env)->FindClass(env, "java/net/URL");
+    jmethodID ctor = jni_ok(env) ? method(env, uc, "<init>", "(Ljava/lang/String;)V", false) : NULL;
+    jmethodID open_ = method(env, uc, "openConnection", "()Ljava/net/URLConnection;", false);
+    if (!ctor || !open_) { goto out; }
+    v[0].l = (*env)->NewStringUTF(env, url);
+    jobject u = (*env)->NewObjectA(env, uc, ctor, v);
+    if (!jni_ok(env) || !u) { goto out; }
+    jobject conn = (*env)->CallObjectMethodA(env, u, open_, NULL);
+    if (!jni_ok(env) || !conn) { goto out; }
+    jclass cc = (*env)->FindClass(env, "java/net/URLConnection");
+    if (!jni_ok(env)) { goto out; }
+    jmethodID sct = method(env, cc, "setConnectTimeout", "(I)V", false), srt = method(env, cc, "setReadTimeout", "(I)V", false);
+    jmethodID srp = method(env, cc, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", false);
+    jmethodID glen = method(env, cc, "getContentLengthLong", "()J", false);
+    jmethodID gin = method(env, cc, "getInputStream", "()Ljava/io/InputStream;", false);
+    if (!sct || !srt || !srp || !glen || !gin) { goto out; }
+    v[0].i = 20000; (*env)->CallVoidMethodA(env, conn, sct, v);
+    v[0].i = 30000; (*env)->CallVoidMethodA(env, conn, srt, v);
+    v[0].l = (*env)->NewStringUTF(env, "User-Agent"); v[1].l = (*env)->NewStringUTF(env, "ROM Tools for Android/" APP_VERSION);
+    (*env)->CallVoidMethodA(env, conn, srp, v);
+    if (!jni_ok(env)) { goto out; }
+    jobject in = (*env)->CallObjectMethodA(env, conn, gin, NULL);   /* connects; throws on 404 and the like */
+    if (!jni_ok(env) || !in) { goto out; }
+    long long total = (*env)->CallLongMethodA(env, conn, glen, NULL);
+    if (!jni_ok(env)) { total = -1; }
+    jclass ic = (*env)->FindClass(env, "java/io/InputStream");
+    jmethodID rd = jni_ok(env) ? method(env, ic, "read", "([B)I", false) : NULL;
+    jmethodID cl = method(env, ic, "close", "()V", false);
+    jobject arr = (*env)->NewByteArray(env, 1 << 16);
+    if (!rd || !cl || !jni_ok(env) || !arr) { goto out; }
+    fd = open(dest, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) { goto out; }
+    static jbyte buf[1 << 16];
+    long long done = 0;
+    double last = 0;
+    for (;;)
+    {
+        v[0].l = arr;
+        jint n = (*env)->CallIntMethodA(env, in, rd, v);
+        if (!jni_ok(env)) { break; }
+        if (n < 0) { rc = (total <= 0 || done == total) ? 0 : -1; break; }
+        (*env)->GetByteArrayRegion(env, arr, 0, n, buf);
+        if (!jni_ok(env) || write(fd, buf, (size_t)n) != n) { break; }
+        done += n;
+        double t = now_s();
+        if (progress && t - last > 0.25) { last = t; progress(done, total); }
+    }
+    if (progress) { progress(done, total); }
+    (*env)->CallVoidMethodA(env, in, cl, NULL);
+    jni_ok(env);
+out:
+    if (fd >= 0) { if (rc == 0 && fsync(fd) != 0) { rc = -1; } close(fd); }
+    jni_ok(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return rc;
+}
+
+/* Android's BitmapFactory reads the JPEG or PNG; the picture is scaled to fit maxw x maxh */
+uint32_t *plat_decode_image(const char *path, int maxw, int maxh, int *w, int *h)
+{
+    JNIEnv *env = thread_env();
+    if (!env || (*env)->PushLocalFrame(env, 32) != 0) { return NULL; }
+    uint32_t *px = NULL;
+    jvalue v[4];
+    jclass bf = (*env)->FindClass(env, "android/graphics/BitmapFactory");
+    jmethodID dec = jni_ok(env) ? method(env, bf, "decodeFile", "(Ljava/lang/String;)Landroid/graphics/Bitmap;", true) : NULL;
+    jclass bc = (*env)->FindClass(env, "android/graphics/Bitmap");
+    if (!jni_ok(env)) { bc = NULL; }
+    jmethodID gw = method(env, bc, "getWidth", "()I", false), gh = method(env, bc, "getHeight", "()I", false);
+    jmethodID sc = method(env, bc, "createScaledBitmap", "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;", true);
+    jmethodID gp = method(env, bc, "getPixels", "([IIIIIII)V", false);
+    jmethodID rec = method(env, bc, "recycle", "()V", false);
+    if (!dec || !gw || !gh || !sc || !gp || !rec) { goto out; }
+    v[0].l = (*env)->NewStringUTF(env, path);
+    jobject bmp = (*env)->CallStaticObjectMethodA(env, bf, dec, v);
+    if (!jni_ok(env) || !bmp) { goto out; }
+    int bw = (*env)->CallIntMethodA(env, bmp, gw, NULL), bh = (*env)->CallIntMethodA(env, bmp, gh, NULL);
+    if (!jni_ok(env) || bw <= 0 || bh <= 0) { goto out; }
+    float k = (float)maxw / bw < (float)maxh / bh ? (float)maxw / bw : (float)maxh / bh;
+    if (k > 1) { k = 1; }
+    int tw = (int)(bw * k + 0.5f), th = (int)(bh * k + 0.5f);
+    if (tw < 1) { tw = 1; }
+    if (th < 1) { th = 1; }
+    jobject small = bmp;
+    if (tw != bw || th != bh)
+    {
+        v[0].l = bmp; v[1].i = tw; v[2].i = th; v[3].z = 1;
+        small = (*env)->CallStaticObjectMethodA(env, bc, sc, v);
+        if (!jni_ok(env) || !small) { goto out; }
+    }
+    jobject arr = (*env)->NewIntArray(env, tw * th);
+    if (!jni_ok(env) || !arr) { goto out; }
+    jvalue g[7];
+    g[0].l = arr; g[1].i = 0; g[2].i = tw; g[3].i = 0; g[4].i = 0; g[5].i = tw; g[6].i = th;
+    (*env)->CallVoidMethodA(env, small, gp, g);
+    if (!jni_ok(env)) { goto out; }
+    px = malloc(sizeof(uint32_t) * (size_t)tw * (size_t)th);
+    if (!px) { goto out; }
+    (*env)->GetIntArrayRegion(env, arr, 0, tw * th, (jint *)px);
+    if (!jni_ok(env)) { free(px); px = NULL; goto out; }
+    /* Android's ARGB to the canvas's order (R in the low byte) */
+    for (int i = 0; i < tw * th; i++) { uint32_t c = px[i]; px[i] = (c & 0xff00ff00u) | ((c >> 16) & 0xff) | ((c & 0xff) << 16); }
+    *w = tw; *h = th;
+    (*env)->CallVoidMethodA(env, bmp, rec, NULL);
+    if (small != bmp) { (*env)->CallVoidMethodA(env, small, rec, NULL); }
+out:
+    jni_ok(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return px;
+}
+
+/* a small JPEG of the picture: BitmapFactory reads it, Bitmap.compress writes it */
+int plat_make_thumb(const char *src, const char *dst, int maxw, int maxh)
+{
+    JNIEnv *env = thread_env();
+    if (!env || (*env)->PushLocalFrame(env, 32) != 0) { return -1; }
+    int rc = -1;
+    jvalue v[4];
+    jclass bf = (*env)->FindClass(env, "android/graphics/BitmapFactory");
+    jmethodID dec = jni_ok(env) ? method(env, bf, "decodeFile", "(Ljava/lang/String;)Landroid/graphics/Bitmap;", true) : NULL;
+    jclass bc = (*env)->FindClass(env, "android/graphics/Bitmap");
+    if (!jni_ok(env)) { bc = NULL; }
+    jclass fc = (*env)->FindClass(env, "android/graphics/Bitmap$CompressFormat");
+    if (!jni_ok(env)) { fc = NULL; }
+    jclass oc = (*env)->FindClass(env, "java/io/FileOutputStream");
+    if (!jni_ok(env)) { oc = NULL; }
+    jmethodID gw = method(env, bc, "getWidth", "()I", false), gh = method(env, bc, "getHeight", "()I", false);
+    jmethodID sc = method(env, bc, "createScaledBitmap", "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;", true);
+    jmethodID cmp = method(env, bc, "compress", "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z", false);
+    jmethodID rec = method(env, bc, "recycle", "()V", false);
+    jmethodID vo = method(env, fc, "valueOf", "(Ljava/lang/String;)Landroid/graphics/Bitmap$CompressFormat;", true);
+    jmethodID octor = method(env, oc, "<init>", "(Ljava/lang/String;)V", false), ocl = method(env, oc, "close", "()V", false);
+    if (!dec || !gw || !gh || !sc || !cmp || !rec || !vo || !octor || !ocl) { goto out; }
+    v[0].l = (*env)->NewStringUTF(env, src);
+    jobject bmp = (*env)->CallStaticObjectMethodA(env, bf, dec, v);
+    if (!jni_ok(env) || !bmp) { goto out; }
+    int bw = (*env)->CallIntMethodA(env, bmp, gw, NULL), bh = (*env)->CallIntMethodA(env, bmp, gh, NULL);
+    if (!jni_ok(env) || bw <= 0 || bh <= 0) { goto out; }
+    float k = (float)maxw / bw < (float)maxh / bh ? (float)maxw / bw : (float)maxh / bh;
+    if (k > 1) { k = 1; }
+    jobject small = bmp;
+    if (k < 1)
+    {
+        v[0].l = bmp; v[1].i = (int)(bw * k + 0.5f) > 0 ? (int)(bw * k + 0.5f) : 1; v[2].i = (int)(bh * k + 0.5f) > 0 ? (int)(bh * k + 0.5f) : 1; v[3].z = 1;
+        small = (*env)->CallStaticObjectMethodA(env, bc, sc, v);
+        if (!jni_ok(env) || !small) { goto out; }
+    }
+    v[0].l = (*env)->NewStringUTF(env, "JPEG");
+    jobject fmt = (*env)->CallStaticObjectMethodA(env, fc, vo, v);
+    if (!jni_ok(env) || !fmt) { goto out; }
+    v[0].l = (*env)->NewStringUTF(env, dst);
+    jobject os = (*env)->NewObjectA(env, oc, octor, v);
+    if (!jni_ok(env) || !os) { goto out; }
+    v[0].l = fmt; v[1].i = 85; v[2].l = os;
+    jboolean ok = (*env)->CallBooleanMethodA(env, small, cmp, v);
+    bool fine = jni_ok(env) && ok;
+    (*env)->CallVoidMethodA(env, os, ocl, NULL);
+    if (jni_ok(env) && fine) { rc = 0; }
+    (*env)->CallVoidMethodA(env, bmp, rec, NULL);
+    if (small != bmp) { (*env)->CallVoidMethodA(env, small, rec, NULL); }
+out:
+    jni_ok(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return rc;
 }
 
 /* hides the status and navigation bars (swipe from an edge brings them back for a moment) */
@@ -932,6 +1149,7 @@ static void *on_save(ANativeActivity *a, size_t *len) { *len = 0; return NULL; }
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *a, void *saved, size_t saved_len)
 {
     if (!g_dir[0]) { check_last_run(a->internalDataPath); }
+    if (!g_vm) { g_vm = a->vm; }
     stage("create");
     Inst *in = calloc(1, sizeof(Inst));
     in->act = a; in->display = -1;

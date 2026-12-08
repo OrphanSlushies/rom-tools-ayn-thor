@@ -1,5 +1,6 @@
 /* engine.c: the ROM sorter (same rules as RomTools.Engine.cs) running on the device itself. */
 #include "engine.h"
+#include "art.h"
 #include "unarc.h"
 #include "chd.h"
 
@@ -314,6 +315,16 @@ void engine_log(const char *fmt, ...)
     E.version++;
 }
 
+void engine_note(const char *fmt, ...)
+{
+    char msg[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    say(true, "%s", msg);
+}
+
 static double g_last_note;
 static int g_job_area;   /* set by the worker for the job it is running */
 static void prog_begin(const char *label, long long total, int files, bool indet)
@@ -399,6 +410,7 @@ static void load_settings(void)
             else if (!strcmp(k, "SortApks")) { E.cfg.sort_apks = *v == '1'; }
             else if (!strcmp(k, "Preview")) { E.cfg.preview = *v == '1'; }
             else if (!strcmp(k, "Style")) { E.cfg.style = *v == '1'; }
+            else if (!strcmp(k, "Art")) { E.cfg.art = *v == '1'; }
             else if (!strcmp(k, "StartScreen")) { E.cfg.start_screen = (int)strtol(v, NULL, 10) & 3; }
         }
         line = nl ? nl + 1 : NULL;
@@ -409,8 +421,8 @@ void engine_save(void)
 {
     char p[MAXP], buf[5000];
     pjoin(p, sizeof p, E.data_dir, "rom-tools.ini");
-    int k = snprintf(buf, sizeof buf, "Downloads=%s\nIntRoms=%s\nSdRoms=%s\nUseSd=%d\nExtractZips=%d\nAutoSort=%d\nTheme=%d\nDeleteArchives=%d\nStartScreen=%d\nHz120=%d\nMoveUnknown=%d\nSortApks=%d\nPreview=%d\nStyle=%d\n",
-                     E.cfg.downloads, E.cfg.int_roms, E.cfg.sd_roms, E.cfg.use_sd, E.cfg.extract_zips, E.cfg.auto_sort, E.cfg.theme, E.cfg.delete_archives, E.cfg.start_screen, E.cfg.hz120, E.cfg.move_unknown, E.cfg.sort_apks, E.cfg.preview, E.cfg.style);
+    int k = snprintf(buf, sizeof buf, "Downloads=%s\nIntRoms=%s\nSdRoms=%s\nUseSd=%d\nExtractZips=%d\nAutoSort=%d\nTheme=%d\nDeleteArchives=%d\nStartScreen=%d\nHz120=%d\nMoveUnknown=%d\nSortApks=%d\nPreview=%d\nStyle=%d\nArt=%d\n",
+                     E.cfg.downloads, E.cfg.int_roms, E.cfg.sd_roms, E.cfg.use_sd, E.cfg.extract_zips, E.cfg.auto_sort, E.cfg.theme, E.cfg.delete_archives, E.cfg.start_screen, E.cfg.hz120, E.cfg.move_unknown, E.cfg.sort_apks, E.cfg.preview, E.cfg.style, E.cfg.art);
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd >= 0) { if (write(fd, buf, (size_t)k) < 0) { } close(fd); }
 }
@@ -476,6 +488,11 @@ static void probe_storage(void)
     while (probe[0] && !is_dir(probe)) { char *s = strrchr(probe, '/'); if (!s || s == probe) { break; } *s = 0; }
     if (statvfs(probe, &v) == 0) { fi = free_space(in); ti = (long long)v.f_blocks * (long long)v.f_frsize; }
     if (sd_ok && statvfs(root, &v) == 0) { fs = free_space(sd); ts = (long long)v.f_blocks * (long long)v.f_frsize; }
+#ifdef HOST
+    /* screenshots: storage the size of the Thor's */
+    if (getenv("ROMTOOLS_FAKE_TOTAL_INT")) { ti = strtoll(getenv("ROMTOOLS_FAKE_TOTAL_INT"), NULL, 10); }
+    if (getenv("ROMTOOLS_FAKE_TOTAL_SD") && sd_ok) { ts = strtoll(getenv("ROMTOOLS_FAKE_TOTAL_SD"), NULL, 10); }
+#endif
     pthread_mutex_lock(&E.mu);
     E.sd_ok = sd_ok; E.int_ok = fi >= 0;
     scpy(E.sd_root, sd_ok ? root : "", sizeof E.sd_root);
@@ -3118,6 +3135,7 @@ void engine_start(const char *data_dir)
     load_settings();
     lc_load();
     dels_load();
+    art_start();
     pthread_mutex_lock(&E.mu);
     engine_log("ROM Tools %s started", APP_VERSION);
     push(J_REFRESH, 0, 0, 0, 0, 0);

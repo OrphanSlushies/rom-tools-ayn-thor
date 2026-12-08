@@ -2,7 +2,7 @@
 """The checks behind ./test.sh. usage: run_tests.py <build/test dir> <mock storage root>
 
 Every check prints PASS or FAIL; any FAIL makes the script (and so the build) fail."""
-import hashlib, json, os, shutil, subprocess, sys
+import hashlib, json, os, shutil, subprocess, sys, zipfile
 
 T, ROOT = sys.argv[1], sys.argv[2]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -360,6 +360,82 @@ s = hostp("browse", SD)
 check("the deletions are still listed after a restart", len(s["DEL"]) == 2, str(s["DEL"]))
 check("folder sizes are measured again after a delete", s["BR"].get("psx", {}).get("bytes") == 0 and s["BR"].get("gba", {}).get("bytes") == 300000, str(s["BR"]))
 
+print("== box art from the LaunchBox Games Database (a small stand-in for Metadata.zip)")
+NET = os.path.join(T, "fakenet")
+shutil.rmtree(NET, ignore_errors=True)
+os.makedirs(NET)
+
+
+def ppm(path, w, h, rgb):
+    with open(path, "wb") as f:
+        f.write(b"P6 %d %d 255\n" % (w, h) + bytes(rgb) * (w * h))
+
+
+GAMES = [(1, "Metroid Fusion", "Nintendo Game Boy Advance"), (2, "The Legend of Zelda: The Minish Cap", "Nintendo Game Boy Advance"),
+         (3, "Pok\u00e9mon Emerald Version", "Nintendo Game Boy Advance"), (4, "Advance Wars", "Nintendo Game Boy Advance"),
+         (5, "Chrono Trigger", "Super Nintendo Entertainment System"), (6, "Some PC Game", "Windows")]
+IMAGES = [(1, "aaaa-eu.jpg", "Box - Front", "Europe"), (1, "aaaa-na.jpg", "Box - Front", "North America"), (2, "bbbb-shot.jpg", "Screenshot - Gameplay", ""),
+          (2, "bbbb-rec.jpg", "Box - Front - Reconstructed", ""), (3, "cccc.jpg", "Box - Front", "World"), (5, "dddd.jpg", "Box - Front", "North America"),
+          (6, "eeee.jpg", "Box - Front", "")]
+xml = ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<LaunchBox>"]
+for gid, name, plat in GAMES:
+    xml.append("  <Game>\n    <Name>%s</Name>\n    <ReleaseYear>2002</ReleaseYear>\n    <DatabaseID>%d</DatabaseID>\n    <Platform>%s</Platform>\n  </Game>" % (name.replace("&", "&amp;"), gid, plat))
+xml.append("  <GameAlternateName>\n    <AlternateName>Zelda no Densetsu: Fushigi no Boushi</AlternateName>\n    <DatabaseID>2</DatabaseID>\n    <Region>Japan</Region>\n  </GameAlternateName>")
+for gid, fn, typ, reg in IMAGES:
+    xml.append("  <GameImage>\n    <DatabaseID>%d</DatabaseID>\n    <FileName>%s</FileName>\n    <Type>%s</Type>\n    <Region>%s</Region>\n  </GameImage>" % (gid, fn, typ, reg))
+xml.append("</LaunchBox>")
+with zipfile.ZipFile(os.path.join(NET, "Metadata.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("Metadata.xml", "\n".join(xml).encode("utf-8"))
+ppm(os.path.join(NET, "aaaa-eu.jpg"), 60, 80, (200, 0, 0))
+ppm(os.path.join(NET, "aaaa-na.jpg"), 300, 400, (0, 0, 200))     # the one to use: North America, scaled down to fit
+ppm(os.path.join(NET, "bbbb-rec.jpg"), 80, 80, (0, 160, 0))
+ppm(os.path.join(NET, "cccc.jpg"), 90, 60, (230, 200, 20))
+shutil.rmtree(os.path.join(ROOT, "data", "art"), ignore_errors=True)
+names = ["Metroid Fusion (USA).gba", "Legend of Zelda, The - The Minish Cap (USA).gba", "Pokemon - Emerald Version (USA, Europe).gba",
+         "Zelda no Densetsu - Fushigi no Boushi (Japan).gba", "Advance Wars (USA).gba", "My Homebrew.gba"]
+
+
+def hosta(*a, env=None):
+    e = dict(os.environ, ROMTOOLS_FAKE_NET=NET)
+    if env:
+        e.update(env)
+    r = run(HOST, ROOT, "art", *a, env=e)
+    out = {"KEY": {}, "ART": None, "COVER": {}, "NOCOVER": {}, "LOG": [], "rc": r.returncode, "raw": r.stdout + r.stderr}
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] == "KEY":
+            out["KEY"][f[1]] = f[2]
+        elif f[0] == "ART":
+            out["ART"] = (int(f[1]), int(f[2]), f[3])
+        elif f[0] == "COVER":
+            out["COVER"][f[1]] = (int(f[2]), int(f[3]), f[4])
+        elif f[0] == "NOCOVER":
+            out["NOCOVER"][f[1]] = f[2] == "1"
+        elif f[0] == "LOG":
+            out["LOG"].append(f[1])
+    return out
+
+
+s = hosta(*names)
+check("art runs", s["rc"] == 0, s["raw"][-400:])
+check("No-Intro and LaunchBox titles give the same key", s["KEY"].get(names[1]) == "legendofzeldaminishcap" and s["KEY"].get(names[2]) == "pokemonemeraldversion", str(s["KEY"]))
+check("the game list is read into an index", s["ART"] is not None and s["ART"][0] == 2 and s["ART"][1] == 4, str(s["ART"]))
+check("...and Metadata.zip isn't kept (only the small index)", not os.path.exists(os.path.join(ROOT, "data", "art", "Metadata.zip")) and os.path.exists(os.path.join(ROOT, "data", "art", "index.txt")))
+idx = open(os.path.join(ROOT, "data", "art", "index.txt")).read()
+check("only systems ROM Tools knows are indexed", "eeee.jpg" not in idx and "snes\tchronotrigger\tdddd.jpg" in idx, idx[:300])
+c = s["COVER"]
+check("the North American box front is picked, scaled to fit", c.get(names[0], (0, 0, ""))[:2] == (180, 240) and c[names[0]][2].endswith("c80000"), str(c.get(names[0])))
+check("a reconstructed box front is used when there's no other", names[1] in c and c[names[1]][2].endswith("00a000"), str(c.get(names[1])))
+check("accents and punctuation don't stop a match", names[2] in c, str(s["NOCOVER"]))
+check("alternate names match too", names[3] in c, str(s["NOCOVER"]))
+check("a game without box art, and one not in the database, show a placeholder", s["NOCOVER"].get(names[4]) is True and s["NOCOVER"].get(names[5]) is True, str(s["NOCOVER"]))
+check("covers are saved on the device", os.path.exists(os.path.join(ROOT, "data", "art", "gba", "aaaa-na.jpg.thumb.jpg")))
+shutil.rmtree(NET + "_off", ignore_errors=True)
+s = hosta(names[0], env={"ROMTOOLS_FAKE_NET": NET + "_off"})
+check("saved covers show without the network", names[0] in s["COVER"], str(s["NOCOVER"]))
+s = hosta(names[0], env={"ART_AGAIN": "1", "ROMTOOLS_FAKE_NET": NET + "_off"})
+check("no network: says so and keeps what it had", s["ART"] is not None and s["ART"][0] == 3 and "Wi-Fi" in s["ART"][2] and os.path.exists(os.path.join(ROOT, "data", "art", "index.txt")), str(s["ART"]))
+
 print("== every screen renders (top and bottom screen, sanitizers on)")
 dld = fresh()
 host("sortonly")
@@ -370,14 +446,14 @@ shutil.rmtree(shots, ignore_errors=True)
 os.makedirs(shots)
 for mode in ("shots", "shots2", "shots3"):
     r = subprocess.run([os.path.abspath(HOST), ROOT, mode, SD, os.path.join(SD, "gba")], cwd=shots, capture_output=True, text=True, timeout=600,
-                       env=dict(os.environ, ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000)))
+                       env=dict(os.environ, ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000), ROMTOOLS_FAKE_NET=NET))
     check("%s renders" % mode, r.returncode == 0, r.stderr[-400:])
 # the Glass UI Kit style, light and dark: every screen renders, and it really looks different
 for mode in ("shots", "shots2", "shots3"):
     for light in (False, True):
         d = os.path.join(T, "shots_glass_" + ("light" if light else "dark"))
         os.makedirs(d, exist_ok=True)
-        env = dict(os.environ, GLASS="1", ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000))
+        env = dict(os.environ, GLASS="1", ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000), ROMTOOLS_FAKE_NET=NET)
         if light:
             env["SYSLIGHT"] = "1"
         r = subprocess.run([os.path.abspath(HOST), ROOT, mode, SD, os.path.join(SD, "gba")], cwd=d, capture_output=True, text=True, timeout=600, env=env)

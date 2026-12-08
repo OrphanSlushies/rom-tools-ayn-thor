@@ -39,9 +39,10 @@ int snprintf(char *, size_t, const char *, ...); int vsnprintf(char *, size_t, c
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 long strtol(const char *, char **, int); long long strtoll(const char *, char **, int);
 char *strerror(int); char *strdup(const char *);
+void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
 float sinf(float); float cosf(float);
 int open(const char *, int, ...); int close(int); ssize_t read(int, void *, size_t); ssize_t write(int, const void *, size_t);
-off_t lseek(int, off_t, int); ssize_t pread(int, void *, size_t, off_t); int fsync(int);
+off_t lseek(int, off_t, int); ssize_t pread(int, void *, size_t, off_t); ssize_t pwrite(int, const void *, size_t, off_t); int fsync(int);
 int rename(const char *, const char *); int unlink(const char *); int mkdir(const char *, mode_t); int rmdir(const char *);
 int stat(const char *, struct stat *); int lstat(const char *, struct stat *); int fstat(int, struct stat *);
 DIR *opendir(const char *); struct dirent *readdir(DIR *); int closedir(DIR *);
@@ -63,6 +64,7 @@ int pipe2(int *, int);
 #define O_NONBLOCK 04000
 #define O_CLOEXEC 02000000
 #define SEEK_SET 0
+#define SEEK_CUR 1
 #define SEEK_END 2
 #define S_IFMT 0170000
 #define S_IFDIR 0040000

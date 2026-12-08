@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """README and release images from the showcase renders.
 
-usage: mkpromo.py <clean renders> <glass renders> [out dir, default docs/screenshots]
+usage: mkpromo.py <clean renders> <glass renders> [out dir, default docs/screenshots] [<clean 1.8 renders> <glass 1.8 renders>]
 where each renders folder is the output of `build/host <root> showcase` (with test/mkshowcase.py
-data; GLASS=1 for the Glass style). Writes:
-  hero-both-screens.png         both Thor screens in a device frame (Glass)
+data; GLASS=1 for the Glass style), and the 1.8 ones of `build/host <root> showcase18` (with
+test/mkshowcase18.py data and its fake network). Writes:
+  hero-both-screens.png         both Thor screens in a device frame (Glass): box art on top, Storage below
   hero-clean-both-screens.png   the same in the Clean style
   looks-clean-vs-glass.png      the two styles side by side
-  01-06 (the main screens) and 07-10 (sort preview, undo, Look settings)
+  01-06 (the main screens), 07-10 (sort preview, undo, Look settings) and
+  11-17 (Storage, box art, folder sizes, Delete, deleted files on Activity, Game art settings)
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
 
 clean, glass = sys.argv[1], sys.argv[2]
 out = sys.argv[3] if len(sys.argv) > 3 else "docs/screenshots"
+clean18, glass18 = (sys.argv[4], sys.argv[5]) if len(sys.argv) > 5 else (None, None)
 os.makedirs(out, exist_ok=True)
 FONT = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
 FONT_R = "/usr/share/fonts/opentype/inter/Inter-Regular.otf"
@@ -42,16 +45,22 @@ for src, n, d in [(glass, "show_top_sort.ppm", "01-sort-unpacking.png"), (glass,
                   (glass, "show_top_preview.ppm", "07-sort-preview.png"), (glass, "show_bottom_undo.ppm", "08-undo.png"),
                   (clean, "show_top_activity_undo.ppm", "09-activity-undo.png"), (glass, "show_top_settings_look.ppm", "10-style-setting.png")]:
     shot(src, n, d)
+if clean18:
+    for src, n, d in [(glass18, "show_top_storage.ppm", "11-storage.png"), (glass18, "show_top_storage_games.ppm", "12-box-art.png"),
+                      (clean18, "show_top_storage_roms.ppm", "13-folder-sizes.png"), (glass18, "show_top_storage_delete.ppm", "14-delete.png"),
+                      (clean18, "show_bottom_activity_deleted.ppm", "15-activity-deleted.png"), (clean18, "show_bottom_storage_games.ppm", "16-box-art-bottom-screen.png"),
+                      (clean18, "show_top_settings_art.ppm", "17-game-art-setting.png"), (clean18, "show_bottom_storage_internal.ppm", "18-internal-storage.png")]:
+        shot(src, n, d)
 
 
 # ---- hero: top screen above bottom screen, each in a dark bezel (the Thor's clamshell)
-def hero(src, dest):
+def hero(src, dest, top_name="show_top_sort.ppm", bot_name="show_bottom_library.ppm"):
     W, H = 1400, 1585
     bg = Image.new("RGB", (W, H), (13, 14, 19))
     d = ImageDraw.Draw(bg)
     k = 1244 / 1920
-    top = load(src, "show_top_sort.ppm").resize((1244, round(1080 * k)), Image.LANCZOS)
-    bot = load(src, "show_bottom_library.ppm").resize((round(1240 * k), round(1080 * k)), Image.LANCZOS)
+    top = load(src, top_name).resize((1244, round(1080 * k)), Image.LANCZOS)
+    bot = load(src, bot_name).resize((round(1240 * k), round(1080 * k)), Image.LANCZOS)
 
     def device(x, y, scr, pad=16, r=40):
         w, h = scr.size
@@ -66,8 +75,12 @@ def hero(src, dest):
     bg.save(os.path.join(out, dest), optimize=True)
 
 
-hero(glass, "hero-both-screens.png")
-hero(clean, "hero-clean-both-screens.png")
+if clean18:
+    hero(glass18, "hero-both-screens.png", "show_top_storage_games.ppm", "show_bottom_storage.ppm")
+    hero(clean18, "hero-clean-both-screens.png", "show_top_storage_games.ppm", "show_bottom_storage.ppm")
+else:
+    hero(glass, "hero-both-screens.png")
+    hero(clean, "hero-clean-both-screens.png")
 
 # ---- the two styles side by side
 W1, H1 = 1100, 619

@@ -3,6 +3,73 @@
 #include "../app/engine.h"
 #include <stdio.h>
 void plat_request_access(void) {}
+#include "../app/art.h"
+/* the network, for the tests: a URL is the file of the same name in $ROMTOOLS_FAKE_NET */
+int plat_fetch(const char *url, const char *dest, void (*progress)(long long, long long))
+{
+    const char *dir = getenv("ROMTOOLS_FAKE_NET"), *nm = strrchr(url, '/');
+    if (!dir || !nm) { return -1; }
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", dir, nm + 1);
+    FILE *in = fopen(p, "rb"), *out = in ? fopen(dest, "wb") : NULL;
+    if (!out) { if (in) { fclose(in); } return -1; }
+    char buf[65536]; size_t n; long long done = 0;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) { fwrite(buf, 1, n, out); done += (long long)n; if (progress) { progress(done, done); } }
+    fclose(in); fclose(out);
+    return 0;
+}
+/* pictures, for the tests: binary PPM (P6), scaled to fit */
+uint32_t *plat_decode_image(const char *path, int maxw, int maxh, int *w, int *h)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { return NULL; }
+    int iw, ih, mx;
+    if (fscanf(f, "P6 %d %d %d", &iw, &ih, &mx) != 3 || iw <= 0 || ih <= 0 || iw > 4096 || ih > 4096) { fclose(f); return NULL; }
+    fgetc(f);
+    unsigned char *rgb = malloc((size_t)iw * ih * 3);
+    if (fread(rgb, 3, (size_t)iw * ih, f) != (size_t)iw * ih) { free(rgb); fclose(f); return NULL; }
+    fclose(f);
+    float k = (float)maxw / iw < (float)maxh / ih ? (float)maxw / iw : (float)maxh / ih;
+    if (k > 1) { k = 1; }
+    int tw = (int)(iw * k + 0.5f), th = (int)(ih * k + 0.5f);
+    uint32_t *px = malloc(sizeof(uint32_t) * (size_t)tw * th);
+    for (int y = 0; y < th; y++)
+    {
+        for (int x = 0; x < tw; x++)
+        {
+            const unsigned char *s = rgb + ((size_t)(y * ih / th) * iw + (size_t)(x * iw / tw)) * 3;
+            px[(size_t)y * tw + x] = 0xff000000u | s[0] | (s[1] << 8) | ((uint32_t)s[2] << 16);
+        }
+    }
+    free(rgb);
+    *w = tw; *h = th;
+    return px;
+}
+/* small copies, for the tests: the picture scaled to fit, written back as a PPM */
+int plat_make_thumb(const char *src, const char *dst, int maxw, int maxh)
+{
+    int w, h;
+    uint32_t *px = plat_decode_image(src, maxw, maxh, &w, &h);
+    if (!px) { return -1; }
+    FILE *f = fopen(dst, "wb");
+    if (!f) { free(px); return -1; }
+    fprintf(f, "P6 %d %d 255\n", w, h);
+    for (int i = 0; i < w * h; i++) { fputc(px[i] & 255, f); fputc((px[i] >> 8) & 255, f); fputc((px[i] >> 16) & 255, f); }
+    fclose(f); free(px);
+    return 0;
+}
+static int art_wait_ready(void)
+{
+    for (int i = 0; i < 600; i++)
+    {
+        usleep(50000);
+        pthread_mutex_lock(&E.mu);
+        int st = g_art.state;
+        pthread_mutex_unlock(&E.mu);
+        if (i > 4 && (st == ART_READY || st == ART_FAILED || st == ART_OFF)) { return st; }
+    }
+    return -1;
+}
 static void wait_idle(void)
 {
     for (int i = 0; i < 400; i++)
@@ -230,8 +297,119 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&E.mu);
         return 0;
     }
+    if (!strcmp(mode, "art"))
+    {
+        /* art <name>...: turns box art on (the game list comes from $ROMTOOLS_FAKE_NET), then asks for the
+           cover of each name as a Game Boy Advance game. KEY lines: the title key of each name */
+        for (int i = 3; i < argc; i++) { char g[300], k[300]; game_name(g, sizeof g, argv[i]); title_key(k, sizeof k, g); printf("KEY\t%s\t%s\n", argv[i], k); }
+        for (int i = 0; i < 200; i++) { pthread_mutex_lock(&E.mu); bool st = g_art.started; pthread_mutex_unlock(&E.mu); if (st) { break; } usleep(20000); }
+        pthread_mutex_lock(&E.mu);
+        bool again = getenv("ART_AGAIN") != NULL || g_art.state != ART_READY;
+        E.cfg.art = true;
+        if (again) { art_get_list(); }
+        pthread_mutex_unlock(&E.mu);
+        int st = art_wait_ready();
+        pthread_mutex_lock(&E.mu);
+        printf("ART\t%d\t%d\t%s\n", st, g_art.games, g_art.msg);
+        pthread_mutex_unlock(&E.mu);
+        int sys = sys_by_folder("gba");
+        for (int i = 3; i < argc; i++)
+        {
+            const ArtImg *im = NULL; bool miss = false;
+            for (int k = 0; k < 200 && !im && !miss; k++)
+            {
+                pthread_mutex_lock(&E.mu);
+                im = art_cover(sys, argv[i]);
+                miss = art_missing(sys, argv[i]);
+                if (im) { printf("COVER\t%s\t%d\t%d\t%08x\n", argv[i], im->w, im->h, im->px[0]); }
+                pthread_mutex_unlock(&E.mu);
+                usleep(20000);
+            }
+            if (!im) { printf("NOCOVER\t%s\t%d\n", argv[i], miss); }
+        }
+        pthread_mutex_lock(&E.mu);
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
+    if (!strcmp(mode, "showcase18"))
+    {
+        /* README images for 1.8 (data from test/mkshowcase18.py): Storage, box art, Delete, Activity, Settings */
+        char in[MAXP], sd[MAXP], p1[MAXP + 200], p2[MAXP + 200];
+        pthread_mutex_lock(&E.mu);
+        snprintf(in, sizeof in, "%s", storage_root(ST_INT)); snprintf(sd, sizeof sd, "%s", E.sd_root);
+        pthread_mutex_unlock(&E.mu);
+        snprintf(p1, sizeof p1, "%s/Download/Firmware.22.5.0.zip", in);
+        snprintf(p2, sizeof p2, "%s/Roms/psx/Spyro the Dragon (USA).chd", sd);
+        pthread_mutex_lock(&E.mu); engine_delete_path(p1); engine_delete_path(p2); pthread_mutex_unlock(&E.mu);
+        usleep(300000); wait_idle();
+        for (int i = 0; i < 200; i++) { pthread_mutex_lock(&E.mu); bool st = g_art.started; pthread_mutex_unlock(&E.mu); if (st) { break; } usleep(20000); }
+        pthread_mutex_lock(&E.mu); E.cfg.art = true; art_get_list(); pthread_mutex_unlock(&E.mu);
+        art_wait_ready();
+        UiState *top = ui_new(), *bot = ui_new();
+        ui_set_screens(top, 2, 0, true); ui_set_screens(bot, 2, 1, true);
+        struct { UiState *ui; int w; const char *path; int sort; const char *out; } v[] = {
+            { top, 1920, NULL, 0, "show_top_storage.ppm" },
+            { top, 1920, "@sd/Roms", 1, "show_top_storage_roms.ppm" },
+            { top, 1920, "@sd/Roms/gba", 0, "show_top_storage_games.ppm" },
+            { bot, 1240, "@sd/Roms/snes", 0, "show_bottom_storage_games.ppm" },
+            { bot, 1240, "@in", 1, "show_bottom_storage_internal.ppm" },
+            { bot, 1240, NULL, 0, "show_bottom_storage.ppm" },
+        };
+        for (size_t k = 0; k < sizeof v / sizeof v[0]; k++)
+        {
+            cur = v[k].ui;
+            ui_open_page(cur, 4);
+            if (v[k].path)
+            {
+                char path[MAXP + 100];
+                snprintf(path, sizeof path, "%s%s", v[k].path[1] == 's' ? sd : in, v[k].path + 3);
+                pthread_mutex_lock(&E.mu); engine_browse(path, false); pthread_mutex_unlock(&E.mu);
+                for (int t = 0; t < 300; t++) { usleep(30000); pthread_mutex_lock(&E.mu); bool d = E.br_valid && !E.br_sizing && t > 3; pthread_mutex_unlock(&E.mu); if (d) { break; } }
+                pthread_mutex_lock(&E.mu); ui_debug_open(cur, 8, v[k].sort); pthread_mutex_unlock(&E.mu);
+                for (int r = 0; r < 8; r++) { shot(v[k].w, 1080, "/dev/null"); usleep(120000); }   /* covers arrive */
+            }
+            else { pthread_mutex_lock(&E.mu); engine_refresh(); pthread_mutex_unlock(&E.mu); usleep(200000); wait_idle(); shot(v[k].w, 1080, "/dev/null"); }
+            shot(v[k].w, 1080, v[k].out);
+        }
+        /* Delete on a game (top screen, Game Boy Advance) */
+        cur = top;
+        {
+            char path[MAXP + 100];
+            snprintf(path, sizeof path, "%s/Roms/gba", sd);
+            pthread_mutex_lock(&E.mu); engine_browse(path, false); pthread_mutex_unlock(&E.mu);
+            for (int t = 0; t < 300; t++) { usleep(30000); pthread_mutex_lock(&E.mu); bool d = E.br_valid && !E.br_sizing && t > 3; pthread_mutex_unlock(&E.mu); if (d) { break; } }
+            pthread_mutex_lock(&E.mu); ui_debug_open(top, 8, 0); pthread_mutex_unlock(&E.mu);
+            shot(1920, 1080, "/dev/null"); usleep(300000); shot(1920, 1080, "/dev/null");
+            pthread_mutex_lock(&E.mu); ui_debug_open(top, 9, 6); pthread_mutex_unlock(&E.mu);
+            shot(1920, 1080, "show_top_storage_delete.ppm");
+            ui_key(top, K_B); shot(1920, 1080, "/dev/null");
+        }
+        cur = bot;
+        ui_open_page(bot, 2); shot(1240, 1080, "show_bottom_activity_deleted.ppm");
+        cur = top;
+        ui_open_page(top, 2); shot(1920, 1080, "show_top_activity_deleted.ppm");
+        pthread_mutex_lock(&E.mu); ui_debug_open(top, 10, 0); pthread_mutex_unlock(&E.mu); shot(1920, 1080, "show_top_deleted.ppm");
+        ui_key(top, K_B); shot(1920, 1080, "/dev/null");
+        /* Settings scrolled to the bottom: Game art */
+        ui_open_page(top, 3);
+        for (int r = 0; r < 6; r++)
+        {
+            ui_pointer(top, P_DOWN, 1300 * SC, 1000 * SC); shot(1920, 1080, "/dev/null");
+            for (int k = 1; k <= 24; k++) { ui_pointer(top, P_MOVE, 1300 * SC, (1000 - k * 30) * SC); }
+            ui_pointer(top, P_UP, 1300 * SC, 280 * SC);
+        }
+        shot(1920, 1080, "show_top_settings_art.ppm");
+        return 0;
+    }
     if (!strcmp(mode, "shots3"))
     {
+        if (getenv("ROMTOOLS_FAKE_NET"))
+        {
+            for (int i = 0; i < 200; i++) { pthread_mutex_lock(&E.mu); bool st = g_art.started; pthread_mutex_unlock(&E.mu); if (st) { break; } usleep(20000); }
+            pthread_mutex_lock(&E.mu); E.cfg.art = true; if (g_art.state != ART_READY) { art_get_list(); } pthread_mutex_unlock(&E.mu);
+            art_wait_ready();
+        }
         /* the 1.8 Storage page on both screens: overview, the ROMs folder, a console folder, Delete, Activity */
         const int W[2] = { 1920, 1240 }; const char *nm[2] = { "top", "bottom" };
         char roms[MAXP], gba[MAXP];
@@ -251,6 +429,7 @@ int main(int argc, char **argv)
                 pthread_mutex_lock(&E.mu); engine_browse(paths[k], false); pthread_mutex_unlock(&E.mu);
                 for (int t = 0; t < 200; t++) { usleep(30000); pthread_mutex_lock(&E.mu); bool d = E.br_valid && !E.br_sizing && t > 3; pthread_mutex_unlock(&E.mu); if (d) { break; } }
                 pthread_mutex_lock(&E.mu); ui_debug_open(ui, 8, k == 0); pthread_mutex_unlock(&E.mu);
+                if (k) { for (int r = 0; r < 6; r++) { shot(W[sidx], 1080, "/dev/null"); usleep(150000); } }   /* covers arrive */
                 snprintf(f, sizeof f, "%s_storage_%s.ppm", nm[sidx], k ? "games" : "roms"); shot(W[sidx], 1080, f);
             }
             pthread_mutex_lock(&E.mu); ui_debug_open(ui, 9, 0); pthread_mutex_unlock(&E.mu);

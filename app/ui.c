@@ -4,6 +4,7 @@
    screen, 1240x1080). Touch and the Thor's buttons both work (D-pad moves, A selects, B goes back,
    L1/R1 change tabs). */
 #include "ui.h"
+#include "art.h"
 #include "engine.h"
 #include "romui.h"
 #include "glass.h"
@@ -1151,7 +1152,7 @@ static void storage_card(Canvas *c, Rect r, int st)
     snprintf(line, sizeof line, "%s free", f);
     float lw = gfx_text_w(T_SMALL, line);
     text(c, T_SMALL, r.x + r.w - pad - lw, by + S(26), line, frac > 0.92 ? T->warn : T->fg);
-    text_fit(c, T_SMALL, r.x + pad, by + S(26), r.w - pad * 2 - lw - S(24), root, T->mut, true);
+    text_fit(c, T_SMALL, r.x + pad, by + S(26), r.w - pad * 2 - lw - S(24), "Tap to see what's using the space", T->mut, false);
 }
 
 static void page_storage_home(Canvas *c, Rect cr)
@@ -1205,6 +1206,151 @@ static int cmp_br_size(const void *a, const void *b)
     return strcasecmp(x->name, y->name);
 }
 
+/* a picture (canvas pixels) drawn into dst, scaled, inside the clip */
+static void blit(Canvas *c, const ArtImg *im, Rect dst)
+{
+    int x0 = (int)dst.x, y0 = (int)dst.y, x1 = (int)(dst.x + dst.w), y1 = (int)(dst.y + dst.h);
+    int cx0 = c->cx0 > 0 ? c->cx0 : 0, cy0 = c->cy0 > 0 ? c->cy0 : 0, cx1 = c->cx1 < c->w ? c->cx1 : c->w, cy1 = c->cy1 < c->h ? c->cy1 : c->h;
+    if (x1 <= x0 || y1 <= y0) { return; }
+    float sx = (float)im->w / (float)(x1 - x0), sy = (float)im->h / (float)(y1 - y0);
+    for (int y = y0 > cy0 ? y0 : cy0; y < y1 && y < cy1; y++)
+    {
+        int iy = (int)((y - y0 + 0.5f) * sy);
+        if (iy >= im->h) { iy = im->h - 1; }
+        const uint32_t *row = im->px + (size_t)iy * im->w;
+        uint32_t *out = c->px + (size_t)y * c->stride;
+        for (int x = x0 > cx0 ? x0 : cx0; x < x1 && x < cx1; x++)
+        {
+            int ix = (int)((x - x0 + 0.5f) * sx);
+            if (ix >= im->w) { ix = im->w - 1; }
+            out[x] = row[ix] | 0xff000000u;
+        }
+    }
+}
+
+/* "Show box art" card above the games: offers the download, or shows it running or why it failed.
+   Returns its height (0 when there's nothing to say). */
+static float art_banner(Canvas *c, float x, float y, float w)
+{
+    bool show = (!E.cfg.art && g_art.state != ART_READY) || g_art.state == ART_GETTING || g_art.state == ART_FAILED;
+    if (!show) { return 0; }
+    float h = S(132);
+    Rect r = rect(x, y, w, h);
+    card(c, r, D(g_rm.radius_card), false);
+    gfx_circle(c, r.x + S(58), r.y + h / 2, S(32), argb_a(T->acc, 40));
+    icon(c, IC_FILE, r.x + S(58), r.y + h / 2, S(40), T->acc);
+    float tx = r.x + S(110), bw = 0;
+    const char *l1 = "Show box art for your games", *l2 = "From the LaunchBox Games Database: its game list is downloaded once (about 100 MB), then each cover as you scroll";
+    if (g_art.state == ART_GETTING)
+    {
+        char line[200], a[32], b[32];
+        l1 = g_art.msg;
+        if (g_art.total > 0) { fmt_size(a, sizeof a, (double)g_art.done); fmt_size(b, sizeof b, (double)g_art.total); snprintf(line, sizeof line, "%s of %s", a, b); }
+        else if (g_art.done > 0) { fmt_size(a, sizeof a, (double)g_art.done); snprintf(line, sizeof line, "%s so far", a); }
+        else { snprintf(line, sizeof line, "Connecting…"); }
+        text_fit(c, T_BODY, tx, r.y + S(22), r.w - S(140), l1, T->fg, false);
+        text_fit(c, T_SMALL, tx, r.y + S(22) + gfx_line_h(T_BODY) + S(4), r.w - S(140), line, T->mut, false);
+        double f = g_art.total > 0 ? (double)g_art.done / (double)g_art.total : 0;
+        bar(c, rect(tx, r.y + h - S(30), r.w - S(140), S(10)), f, T->acc);
+        return h + S(16);
+    }
+    const char *bl = g_art.state == ART_FAILED ? "Try again" : "Get box art";
+    if (g_art.state == ART_FAILED) { l1 = "Box art couldn't be set up"; l2 = g_art.msg; }
+    float bh = S(76);
+    bw = button_w(bl, bh, false);
+    float wh = text_wrap(c, T_SMALL, 0, 0, r.w - S(110) - bw - S(48), l2, 0, false);
+    if (S(22) + gfx_line_h(T_BODY) + S(4) + wh + S(22) > h)
+    {
+        /* a long message: the card grows to fit it */
+        h = S(22) + gfx_line_h(T_BODY) + S(4) + wh + S(22);
+        r.h = h;
+        card(c, r, D(g_rm.radius_card), false);
+        gfx_circle(c, r.x + S(58), r.y + h / 2, S(32), argb_a(T->acc, 40));
+        icon(c, IC_FILE, r.x + S(58), r.y + h / 2, S(40), T->acc);
+    }
+    if (button(c, "artget", 0, rect(r.x + r.w - bw - S(24), r.y + (h - bh) / 2, bw, bh), bl, B_PRIMARY, true, -1)) { E.cfg.art = true; engine_save(); art_get_list(); }
+    float tw = r.w - S(110) - bw - S(48);
+    text_fit(c, T_BODY, tx, r.y + S(22), tw, l1, T->fg, false);
+    text_wrap(c, T_SMALL, tx, r.y + S(22) + gfx_line_h(T_BODY) + S(4), tw, l2, T->mut, true);
+    return h + S(16);
+}
+
+/* a console folder: every game as a tile, its box art above its name, size and a Delete button */
+static void games_grid(Canvas *c, float x, float y, float w, float bottom, int sys)
+{
+    y += art_banner(c, x, y, w);
+    Rect view = rect(x - S(8), y, w + S(16), bottom - y);
+    int cols = (int)((w + S(16)) / S(300));
+    if (cols < 2) { cols = 2; }
+    float gap = S(16), tw = (w - gap * (cols - 1)) / cols;
+    float pad = S(14), coverh = tw - pad * 2;
+    float th = pad + coverh + S(12) + gfx_line_h(T_BODY) + S(4) + S(64) + pad;
+    int rows = (E.nbr + cols - 1) / cols;
+    const char *tag = "?"; int maker = 4;
+    sys_look(sys, &tag, &maker);
+    scroll_begin(c, &sc_br, view);
+    for (int v = 0; v < E.nbr; v++)
+    {
+        float ty = y + (v / cols) * (th + gap) - sc_br.off;
+        if (ty + th < view.y - th || ty > view.y + view.h + th) { continue; }
+        int i = g_br_ord[v];
+        BrEntry *d = &E.br[i];
+        Rect r = rect(x + (v % cols) * (tw + gap), ty, tw, th);
+        char full[MAXP], why[160], game[300];
+        snprintf(full, sizeof full, "%s/%s", U.br_path, d->name);
+        if (d->dir) { snprintf(game, sizeof game, "%s", d->name); } else { game_name(game, sizeof game, d->name); }
+        uint32_t id = hash_id("gtile", i);
+        row_bg(c, r, id);
+        bool can = deletable_path(full, why, sizeof why);
+        float db = S(64);
+        Rect dbr = rect(r.x + r.w - pad - db, r.y + r.h - pad - db, db, db);
+        if (can && button(c, "gdel", i, dbr, "", B_NORMAL, !E.prog.busy, IC_TRASH))
+        {
+            U.modal = M_BR_CONFIRM;
+            snprintf(U.m_path, sizeof U.m_path, "%s", full);
+            snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
+            U.m_dir = d->dir; U.m_size = d->bytes; U.m_files = d->files; U.m_sized = d->sized; U.m_games = true;
+        }
+        if (hit(id, rect(r.x, r.y, r.w, r.h - db - pad), true) || (!can && hit(hash_id("gtile2", i), rect(r.x, r.y + r.h - db - pad, r.w, db + pad), true)))
+        {
+            if (d->dir) { br_open(full, false); }
+            else
+            {
+                U.modal = M_BR_ENTRY;
+                snprintf(U.m_path, sizeof U.m_path, "%s", full);
+                snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
+                U.m_dir = false; U.m_size = d->bytes; U.m_files = 1; U.m_sized = true; U.m_games = true;
+            }
+        }
+        /* the cover, fitted into the square above the name; a placeholder with the console's tag until then */
+        Rect cv = rect(r.x + pad, r.y + pad, coverh, coverh);
+        const ArtImg *im = art_cover(sys, d->name);
+        if (im && im->w > 0 && im->h > 0)
+        {
+            float k = cv.w / im->w < cv.h / im->h ? cv.w / im->w : cv.h / im->h;
+            float iw = im->w * k, ih = im->h * k;
+            Rect dst = rect(cv.x + (cv.w - iw) / 2, cv.y + (cv.h - ih) / 2, iw, ih);
+            gfx_shadow(c, dst, S(6), S(14), S(4), 0x40000000);
+            blit(c, im, dst);
+        }
+        else
+        {
+            uint32_t mc = maker_col(maker);
+            gfx_rrect(c, cv, S(18), argb_a(mc, 34), argb_a(mc, 14));
+            text_center(c, T_SECTION, rect(cv.x, cv.y, cv.w, cv.h * 0.8f), tag, argb_a(mc, 200));
+            const char *st = !E.cfg.art || g_art.state != ART_READY ? "" : art_missing(sys, d->name) ? "No box art found" : "Getting box art…";
+            if (st[0]) { text_center(c, T_TINY, rect(cv.x, cv.y + cv.h * 0.62f, cv.w, cv.h * 0.2f), st, T->mut); }
+        }
+        float ny = cv.y + cv.h + S(12);
+        text_fit(c, T_BODY, r.x + pad, ny, r.w - pad * 2, game, T->fg, false);
+        char a[32], meta[80];
+        fmt_size(a, sizeof a, (double)d->bytes);
+        if (d->dir) { snprintf(meta, sizeof meta, "%s  ·  %d files", d->sized ? a : "…", d->files); } else { snprintf(meta, sizeof meta, "%s", a); }
+        text_fit(c, T_SMALL, r.x + pad, dbr.y + (db - gfx_line_h(T_SMALL)) / 2, r.w - pad * 2 - (can ? db + S(8) : 0), meta, T->mut, false);
+    }
+    scroll_end(c, &sc_br, rows * (th + gap));
+}
+
 static void page_storage(Canvas *c, Rect cr)
 {
     if (!U.br_open) { page_storage_home(c, cr); return; }
@@ -1246,6 +1392,7 @@ static void page_storage(Canvas *c, Rect cr)
     if (g_br_cap < E.nbr) { int *n = realloc(g_br_ord, sizeof(int) * (size_t)E.nbr); if (!n) { return; } g_br_ord = n; g_br_cap = E.nbr; }
     for (int i = 0; i < E.nbr; i++) { g_br_ord[i] = i; }
     if (U.br_sort) { qsort(g_br_ord, (size_t)E.nbr, sizeof(int), cmp_br_size); }
+    if (E.br_games && sys >= 0) { games_grid(c, x, y, w, cr.y + cr.h - S(24), sys); return; }
     long long biggest = 1;
     for (int i = 0; i < E.nbr; i++) { if (E.br[i].bytes > biggest) { biggest = E.br[i].bytes; } }
     scroll_begin(c, &sc_br, view);
@@ -1576,6 +1723,30 @@ static void page_settings(Canvas *c, Rect cr)
     card(c, rect(x, y, w, th), S(22), false);
     if (toggle(c, "t_hz", rect(x, y, w, th), "Smooth scrolling (120 Hz)", "Off: ROM Tools runs at 60 Hz to save battery. It only redraws when something changes", &v)) { E.cfg.hz120 = v; engine_save(); }
     y += th + S(34);
+    text(c, T_TINY, x + S(4), y, "GAME ART", T->mut); y += gfx_line_h(T_TINY) + S(12);
+    {
+        v = E.cfg.art;
+        char cap[260];
+        if (g_art.state == ART_READY) { char a[32]; fmt_size(a, sizeof a, (double)g_art.cache_bytes); snprintf(cap, sizeof cap, "Box art for %d games from the LaunchBox Games Database  ·  %s of covers saved", g_art.games, a); }
+        else if (g_art.state == ART_GETTING || g_art.state == ART_FAILED) { snprintf(cap, sizeof cap, "%s", g_art.msg); }
+        else { snprintf(cap, sizeof cap, "Covers on the Storage page, from the LaunchBox Games Database (downloads its game list once, about 100 MB)"); }
+        card(c, rect(x, y, w, th), S(22), false);
+        if (toggle(c, "t_art", rect(x, y, w, th), "Show box art", cap, &v))
+        {
+            E.cfg.art = v; engine_save();
+            if (v && g_art.state != ART_READY && g_art.state != ART_GETTING) { art_get_list(); }
+        }
+        y += th + S(14);
+        if (g_art.state == ART_READY || g_art.state == ART_FAILED)
+        {
+            float bh = S(76);
+            float b1 = button_w("Download the game list again", bh, false), b2 = button_w("Delete saved box art", bh, false);
+            if (button(c, "art_again", 0, rect(x, y, b1, bh), "Download the game list again", B_NORMAL, g_art.state != ART_GETTING, -1)) { E.cfg.art = true; engine_save(); art_get_list(); }
+            if (button(c, "art_del", 0, rect(x + b1 + S(14), y, b2, bh), "Delete saved box art", B_NORMAL, true, -1)) { E.cfg.art = false; engine_save(); art_forget(); }
+            y += bh + S(14);
+        }
+        y += S(20);
+    }
     text(c, T_TINY, x + S(4), y, "ABOUT", T->mut); y += gfx_line_h(T_TINY) + S(12);
     const char *about = "ROM Tools " APP_VERSION " for Android. Uses the same folders and rules as the PC version: files are never overwritten, and a move only removes the original once the copy is confirmed.\n.rar (RAR4 and RAR5) and .7z archives are unpacked here, including multi-part sets; every file's checksum is checked. Password-protected archives can't be unpacked.\nEvery sort is written to a move journal, so the last one can be undone from Activity.";
     float ah = text_wrap(c, T_SMALL, 0, 0, w - S(48), about, 0, false) + S(48);

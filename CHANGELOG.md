@@ -2,6 +2,20 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.8.0: Storage, box art, and deleting files
+
+![Box art and the Storage page on both screens](docs/screenshots/hero-both-screens.png)
+
+- **New: a Storage tab.** Internal storage and the SD card each show what's used, what's free and the total. Tap one to open it and see every folder and file inside, with its size, biggest first or A to Z. Folder sizes fill in as they're measured, and you can keep opening folders as deep as you like.
+- **New: games listed by name.** Open a console's folder (`Roms/gba`, `Roms/switch`, …) and every game shows its name and file size, with the folder's total at the top. The Library's folder view shows game names too.
+- **New: box art from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com).** Games in a console folder show their cover above the name. Tap **Get box art** once: ROM Tools downloads LaunchBox's game list (about 100 MB, one time), keeps a small index of it, then fetches each cover the first time you see it and saves a small copy (about 15 KB a game). Games without a match show the console's name instead. You can turn box art off, download the list again, or delete the saved covers in Settings > Game art.
+- **New: delete from the Storage tab.** Every file and folder you're allowed to delete has a trash button. A confirmation shows the name, size, number of files and where it is, and warns that deleted files can't be brought back.
+- **Delete only touches your own files.** It never deletes the storage itself, the `Android` folder, your Download or ROM folders (or a folder that holds them), anything reached through a link, or anything outside internal storage and the SD card. The check is done again just before deleting.
+- **New: deletion history on Activity.** Every delete is logged with the name, size, where it was and when, both in the Activity log and in `Roms/sort-log.txt`. A **Deleted** card adds up what you've freed, and **View all** lists every deletion, newest first.
+- Deleting from the Library now also says the size and where the file was.
+- The app now asks for Internet access, used only to download box art. Nothing is uploaded.
+- 32 new automated checks (167 in all).
+
 ## 1.7.1: safety fixes
 
 - Fixed: in the Library, **Move to which system?** with the system the file or folder was already in deleted it (a folder lost every file inside). Moving something to where it already is now does nothing and says so, also when the folder name differs only in capitals (`GBA` and `gba`).

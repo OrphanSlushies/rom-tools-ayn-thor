@@ -4,11 +4,24 @@
 [![Get it with Obtainium](https://img.shields.io/badge/updates-Obtainium-5aa9ff)](#install)
 ![For the AYN Thor](https://img.shields.io/badge/made%20for-AYN%20Thor-30d158)
 
-**Sorts your ROM downloads on the AYN Thor itself.** Download a game, and ROM Tools works out which console it's for, unpacks it if it's in a `.zip`, `.7z` or `.rar`, and files it into the right [ES-DE](https://es-de.org) system folder. Switch games go to internal storage, and everything else goes to the SD card. It runs on the top screen, the bottom screen, or both at once.
+**Sorts your ROM downloads on the AYN Thor itself.** Download a game, and ROM Tools works out which console it's for, unpacks it if it's in a `.zip`, `.7z` or `.rar`, and files it into the right [ES-DE](https://es-de.org) system folder. Switch games go to internal storage, and everything else goes to the SD card. It also shows what's using the space on internal storage and the SD card, lists your games by name with their box art and size, and lets you delete what you don't need. It runs on the top screen, the bottom screen, or both at once.
 
-![ROM Tools in the Glass style on both of the AYN Thor's screens](docs/screenshots/hero-both-screens.png)
+![ROM Tools on both of the AYN Thor's screens: box art on top, internal storage below](docs/screenshots/hero-both-screens.png)
 
 ## What's new
+
+**1.8.0: Storage, box art, and deleting files.** A new **Storage** tab shows how full internal storage and the SD card are. Open either one to see every folder inside and how big it is. Open a console's folder and every game is listed by name with its file size and its box art from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Anything you don't need can be deleted from there, after a clear confirmation, and every deletion is listed on the Activity page.
+
+| | |
+|---|---|
+| ![Storage overview](docs/screenshots/11-storage.png) | ![Box art in a console folder](docs/screenshots/12-box-art.png) |
+| **Storage.** Used, free and total for internal storage and the SD card, with shortcuts to your games and Downloads. | **Games with box art.** Every game in a console folder by name, with its cover and file size. |
+| ![Folder sizes](docs/screenshots/13-folder-sizes.png) | ![Delete confirmation](docs/screenshots/14-delete.png) |
+| **Folder sizes.** Every folder and file inside, biggest first, with how much of the space each one takes. | **Delete.** A confirmation with the name, size and where it is. Deleted files can't be brought back, and it says so. |
+| ![Deletion history](docs/screenshots/15-activity-deleted.png) | ![Box art on the bottom screen](docs/screenshots/16-box-art-bottom-screen.png) |
+| **Deletion history.** Every deletion with its size, where it was and when, and the total space freed. | **Bottom screen.** The same games and covers on the Thor's small screen. |
+
+The covers in these pictures are stand-ins drawn for the screenshots. On your Thor, the real covers come from LaunchBox.
 
 **1.7.1: safety fixes.** Two ways the app could delete a file by mistake are fixed (see the [changelog](CHANGELOG.md)).
 
@@ -37,6 +50,12 @@ Every version's changes are in the **[changelog](CHANGELOG.md)**, and each one i
 
 **Made for two screens.** On the big top screen (1920×1080) you get a sidebar layout, and on the small bottom screen (1240×1080) you get tabs. Move the app between screens with the Screens menu or the **Select** button, or open it on both, with a different page on each, like watching a big unpack on top while browsing your library below.
 
+**See what's using the space.** The Storage tab shows the used, free and total space of internal storage and the SD card. Tap one to open it: every folder and file inside is listed with its size (biggest first, or A to Z), and folder sizes fill in as they're measured. Keep opening folders to see what's in them.
+
+**Your games by name, with box art.** Open a console's folder in Storage and every game is listed by its name, with its file size and the cover from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Tap **Get box art** once and ROM Tools downloads LaunchBox's game list (about 100 MB, one time) and keeps a small index of it. Each cover is fetched the first time you see that game and saved as a small copy (about 15 KB). A game with no match shows its console's name instead. Box art can be turned off, refreshed or cleared in Settings > Game art.
+
+**Delete what you don't need, safely.** Every file and folder you're allowed to delete has a trash button. You always get a confirmation with its name, size, number of files and where it is. Deleting never touches the storage itself, the `Android` folder, your Download or ROM folders, anything reached through a link, or anything outside internal storage and the SD card. Every deletion (name, size, where, when) is logged on the Activity page, with the total space freed, and in `Roms/sort-log.txt`.
+
 **Only touches ROMs.** Photos, videos, music, documents and app installers in your Download folder are never moved. `.apk` files stay put so you can install them, unless you turn on sorting them into `Roms/android` for ES-DE.
 
 **See it before it happens.** **Sort now** first shows where every download goes and the space it needs on the SD card and internal storage, checked against what's free. A download that wouldn't fit is marked and stays in Downloads (auto-sort skips it too), so a sort never stops halfway with a full card. You can turn the preview off in Settings.
@@ -61,6 +80,8 @@ Shown in both styles: Glass and Clean.
 
 | | |
 |---|---|
+| ![Internal storage](docs/screenshots/18-internal-storage.png) | ![Game art setting](docs/screenshots/17-game-art-setting.png) |
+| **Internal storage.** What's on internal storage, biggest first. The ROM and Android folders can't be deleted, so they have no trash button. | **Game art.** Turn box art on or off, download LaunchBox's game list again, or delete the saved covers. |
 | ![Sorting with an unpack in progress](docs/screenshots/01-sort-unpacking.png) | ![Library on the bottom screen](docs/screenshots/02-library-bottom-screen.png) |
 | **Sort.** Everything in your Download folder, with where each file will go. A multi-part RAR is unpacking here, with speed and time left, and an incomplete set is waiting for its missing parts. | **Library (bottom screen).** Every system with ROMs on both storages, with file counts and sizes. Game Boy Advance is flagged as partly on the wrong storage, with a Fix button. |
 | ![Activity log](docs/screenshots/03-activity.png) | ![Unpack dialog](docs/screenshots/04-unpack-dialog.png) |
@@ -79,7 +100,9 @@ Shown in both styles: Glass and Clean.
 
 **Manually:** download the `.apk` from the [latest release](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases/latest) and open it on your Thor. Each version installs over the last one and keeps your settings.
 
-**First launch:** ROM Tools asks for access to manage all files. Tap **Open settings**, switch on **Allow access to manage all files**, then go back to the app. It needs this to move files between your Download folder, internal storage and the SD card.
+**First launch:** ROM Tools asks for access to manage all files. Tap **Open settings**, switch on **Allow access to manage all files**, then go back to the app. It needs this to move files between your Download folder, internal storage and the SD card, and to measure and delete folders on the Storage tab.
+
+**Internet access** is used only to download box art from LaunchBox. Nothing is uploaded, and with box art off the app doesn't go online.
 
 ## Folders
 
@@ -96,6 +119,7 @@ Folder names follow ES-DE (`gba`, `snes`, `psx`, `switch`, …). You can change 
 - Built for the **AYN Thor** (Android 13). Other 64-bit ARM devices on Android 11 or newer may work, but are untested.
 - Can't unpack **password-protected** archives, RAR's PPMd "text" mode, or 7z archives that use BZip2 or PPMd compression. These are listed as "Can't unpack" with the reason, and you can still file them under a system unopened.
 - `.cue` files, and `.chd` files made by old versions of chdman (CHD v3/v4), with a parent CHD, or compressed with Zstandard, are identified only from their name. If the name doesn't say, pick the system yourself (the list is narrowed to consoles that use that file type). Audio CDs (track 1 is music, as on many TurboGrafx-CD games) have no header to read either.
+- Box art needs Wi-Fi the first time (about 100 MB for the game list, then about 15 KB per cover). Covers are matched by game name, so a renamed file or a game LaunchBox doesn't have shows no cover.
 - File names in non-Latin scripts (Japanese, for example) are handled correctly, but some characters display as `?` in the app.
 
 ## Building from source
@@ -121,12 +145,14 @@ ROM Tools is written in C as a native Android app (one native library, no Java).
 **The test gate.** `./test.sh` runs before every build, and nothing is built if a check fails. It builds the test programs with AddressSanitizer and UndefinedBehaviorSanitizer, and checks:
 - the RAR and 7z unpackers against real archives made by rar 7 and 7-Zip, and against `unrar` on WinRAR-made RAR 2.x/4 archives (`test/fixtures/`), plus the synthetic edge cases (`gen7z.py`, `genrar.py`)
 - the CHD reader against chdman's files (CD with several codecs, DVD, GD-ROM), byte for byte with the source disc
-- the whole app on a mock Thor (Download folder, internal storage, SD card): every real download recognized from its contents, sorting, the free-space check, the move journal and undo, crash recovery, the saved archive checks, and every screen rendered.
+- the whole app on a mock Thor (Download folder, internal storage, SD card): every real download recognized from its contents, sorting, the free-space check, the move journal and undo, crash recovery, the saved archive checks, and every screen rendered
+- the Storage tab: folder sizes, and that delete refuses the storage roots, the `Android`, Download and ROM folders, links and anything outside storage
+- box art: reading a LaunchBox game list, matching names, and making and reusing the small saved covers (with a stand-in network).
 
-`test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` (with `test/mkshowcase.py` data), rendered once in each style (`GLASS=1` for Glass) and put together by `test/mkpromo.py`.
+`test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` and `showcase18` (with `test/mkshowcase.py` and `test/mkshowcase18.py` data), rendered once in each style (`GLASS=1` for Glass) and put together by `test/mkpromo.py`.
 
 Release APKs are signed with a private key that isn't in this repository (`keys/`). The build stops without it, and checks that the APK's signer is the release certificate pinned in `tools/release-cert.sha256`, so every release can update the one before it.
 
 ## Credits
 
-Text uses the [Inter](https://rsms.me/inter/) typeface (SIL Open Font License 1.1). The test files' sources and licences are listed in `test/fixtures/README.md`.
+Text uses the [Inter](https://rsms.me/inter/) typeface (SIL Open Font License 1.1). Box art and the game list come from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). The test files' sources and licences are listed in `test/fixtures/README.md`.

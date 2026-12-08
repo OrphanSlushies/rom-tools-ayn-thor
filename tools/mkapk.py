@@ -76,6 +76,7 @@ def manifest(version_name, version_code):
         ("uses-permission", [A("name", T_STR, "android.permission.MANAGE_EXTERNAL_STORAGE")], []),
         ("uses-permission", [A("name", T_STR, "android.permission.READ_EXTERNAL_STORAGE")], []),
         ("uses-permission", [A("name", T_STR, "android.permission.WRITE_EXTERNAL_STORAGE")], []),
+        ("uses-permission", [A("name", T_STR, "android.permission.INTERNET")], []),   # box art (LaunchBox Games Database)
         ("application", [A("theme", T_REF, THEME_BLACK_NOTITLE_FULLSCREEN), A("label", T_STR, "ROM Tools"),
                          A("icon", T_REF, ICON_ID), A("hasCode", T_BOOL, False)], [
             ("activity", [A("theme", T_REF, THEME_BLACK_NOTITLE_FULLSCREEN), A("label", T_STR, "ROM Tools"),
@@ -285,6 +286,7 @@ MANIFEST_XML = """<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:label="ROM Tools"
                  android:icon="@drawable/icon" android:hasCode="false">
         <activity android:name="android.app.NativeActivity" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"

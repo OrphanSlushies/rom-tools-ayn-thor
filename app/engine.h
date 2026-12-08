@@ -16,6 +16,7 @@ typedef struct {
     bool hz120;                  /* smooth scrolling at 120 Hz on the top screen (off: 60, saves battery) */
     int start_screen;            /* 0 where it's opened, 1 top, 2 bottom, 3 both */
     bool preview;                /* show what will happen (and the space it needs) before Sort now */
+    bool art;                    /* box art from the LaunchBox Games Database on the Storage page */
 } Settings;
 
 enum { ST_INT = 0, ST_SD = 1 };
@@ -85,6 +86,7 @@ int storage_for(const Settings *cfg, bool sd_ok, const char *folder);
 const char *storage_base(const Settings *cfg, int st);
 const char *log_line(int i);                 /* 0 = oldest */
 void engine_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void engine_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* engine_log from any thread without E.mu held (also to sort-log.txt) */
 
 /* requests (queued; results appear in E.*) */
 void engine_refresh(void);                   /* downloads list + storage info */
