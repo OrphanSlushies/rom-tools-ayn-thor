@@ -199,6 +199,70 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&E.mu);
         return 0;
     }
+    if (!strcmp(mode, "browse") || !strcmp(mode, "delpath"))
+    {
+        /* browse <path>: the Storage page's list of that folder, sizes included.
+           delpath <path>...: deletes each one as the Storage page's Delete button does, then lists the log and deletions */
+        pthread_mutex_lock(&E.mu); engine_refresh(); pthread_mutex_unlock(&E.mu);
+        usleep(200000); wait_idle();
+        for (int i = 3; i < argc; i++)
+        {
+            pthread_mutex_lock(&E.mu);
+            char why[200] = "";
+            bool ok = deletable_path(argv[i], why, sizeof why);
+            printf("CAN\t%s\t%d\t%s\n", argv[i], ok, why);
+            if (!strcmp(mode, "browse")) { engine_browse(argv[i], true); } else { engine_delete_path(argv[i]); }
+            pthread_mutex_unlock(&E.mu);
+            for (int k = 0; k < 200; k++)
+            {
+                usleep(30000);
+                pthread_mutex_lock(&E.mu);
+                bool done = !E.prog.busy && E.br_valid && !E.br_sizing && k > 5;
+                pthread_mutex_unlock(&E.mu);
+                if (done) { break; }
+            }
+        }
+        pthread_mutex_lock(&E.mu);
+        printf("BRPATH\t%s\t%d\n", E.br_path, E.br_games);
+        for (int i = 0; i < E.nbr; i++) { char g[300]; game_name(g, sizeof g, E.br[i].name); printf("BR\t%s\t%d\t%d\t%lld\t%d\t%s\t%s\n", E.br[i].name, E.br[i].dir, E.br[i].sized, E.br[i].bytes, E.br[i].files, E.br[i].sys >= 0 ? g_systems[E.br[i].sys].folder : "-", g); }
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        for (int i = 0; i < E.ndels; i++) { printf("DEL\t%s\t%lld\t%d\t%d\n", E.dels[i].path, E.dels[i].bytes, E.dels[i].files, E.dels[i].ok); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
+    if (!strcmp(mode, "shots3"))
+    {
+        /* the 1.8 Storage page on both screens: overview, the ROMs folder, a console folder, Delete, Activity */
+        const int W[2] = { 1920, 1240 }; const char *nm[2] = { "top", "bottom" };
+        char roms[MAXP], gba[MAXP];
+        pthread_mutex_lock(&E.mu);
+        snprintf(roms, sizeof roms, "%s", argc > 3 ? argv[3] : E.cfg.int_roms);
+        snprintf(gba, sizeof gba, "%s", argc > 4 ? argv[4] : E.cfg.int_roms);
+        pthread_mutex_unlock(&E.mu);
+        for (int sidx = 0; sidx < 2; sidx++)
+        {
+            UiState *ui = cur = ui_new();
+            ui_set_screens(ui, 2, sidx, true);
+            char f[256];
+            ui_open_page(ui, 4); snprintf(f, sizeof f, "%s_storage.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            const char *paths[2] = { roms, gba };
+            for (int k = 0; k < 2; k++)
+            {
+                pthread_mutex_lock(&E.mu); engine_browse(paths[k], false); pthread_mutex_unlock(&E.mu);
+                for (int t = 0; t < 200; t++) { usleep(30000); pthread_mutex_lock(&E.mu); bool d = E.br_valid && !E.br_sizing && t > 3; pthread_mutex_unlock(&E.mu); if (d) { break; } }
+                pthread_mutex_lock(&E.mu); ui_debug_open(ui, 8, k == 0); pthread_mutex_unlock(&E.mu);
+                snprintf(f, sizeof f, "%s_storage_%s.ppm", nm[sidx], k ? "games" : "roms"); shot(W[sidx], 1080, f);
+            }
+            pthread_mutex_lock(&E.mu); ui_debug_open(ui, 9, 0); pthread_mutex_unlock(&E.mu);
+            snprintf(f, sizeof f, "%s_storage_delete.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null");
+            ui_open_page(ui, 2); snprintf(f, sizeof f, "%s_activity_deleted.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            pthread_mutex_lock(&E.mu); ui_debug_open(ui, 10, 0); pthread_mutex_unlock(&E.mu);
+            snprintf(f, sizeof f, "%s_deleted.ppm", nm[sidx]); shot(W[sidx], 1080, f);
+            ui_key(ui, K_B); shot(W[sidx], 1080, "/dev/null");
+        }
+        return 0;
+    }
     if (!strcmp(mode, "shots2"))
     {
         /* the new 1.6 screens: sort preview and undo, on both screens */

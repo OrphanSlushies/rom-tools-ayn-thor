@@ -4,7 +4,7 @@
 #include "plat.h"
 
 #define MAXP 1024
-#define APP_VERSION "1.7.1"
+#define APP_VERSION "1.8.0"
 
 typedef struct {
     char downloads[MAXP], int_roms[MAXP], sd_roms[MAXP];
@@ -31,6 +31,12 @@ typedef struct { char name[256]; long long size, unpacked; int kind, sys, storag
                  long long need; bool nofit, held; } DlItem;   /* held: put back by Undo, so auto-sort leaves it */   /* need: bytes it takes up on its storage (0 when it only moves on the same one); nofit: more than is free */   /* dext: disc image type (iso, ciso...) for the system picker */
 typedef struct { char folder[128]; int sys; long long bytes[2]; int files[2]; bool present[2]; } LibSys;
 typedef struct { char name[256]; int storage; bool dir; long long bytes; int files; } DirEntry;
+/* Storage page: one folder of internal storage or the SD card. Folder sizes are filled in one by one
+   after the list appears (sized false until then). sys: the console, when this is a system folder of Roms. */
+typedef struct { char name[256]; bool dir, sized; long long bytes; int files; int sys; } BrEntry;
+/* a deletion made from the Library or the Storage page (kept in data_dir/deleted.txt) */
+typedef struct { long when; long long bytes; int files; char path[MAXP]; bool ok; } DelRec;
+#define DEL_MAX 200
 
 typedef struct {
     bool busy, indeterminate;
@@ -40,7 +46,7 @@ typedef struct {
     double t0;
     int area;   /* PA_SORT: sorting downloads (Sort page); PA_LIB: library work (Library page) */
 } Progress;
-enum { PA_SORT, PA_LIB };
+enum { PA_SORT, PA_LIB, PA_STORE };   /* PA_STORE: the Storage page */
 
 /* the last sort that can be undone (read from the move journal) */
 typedef struct { char name[200]; bool ok; char why[120]; int files; } UndoItem;
@@ -57,6 +63,9 @@ typedef struct {
     DlItem *dl; int ndl; bool dl_valid;
     LibSys *lib; int nlib; bool lib_valid;
     char dir_folder[128]; DirEntry *dir; int ndir; bool dir_valid;
+    char sd_root[MAXP];                  /* /storage/XXXX-XXXX when the card is in, else "" */
+    char br_path[MAXP]; BrEntry *br; int nbr; bool br_valid, br_sizing, br_games;   /* br_games: a system folder (files are games) */
+    DelRec *dels; int ndels;             /* newest last */
     Progress prog;
     UndoInfo undo;
     char log[LOGN][240]; int log_head, log_count;
@@ -88,7 +97,17 @@ void engine_delete_entry(const char *folder, int st, const char *name);
 void engine_fix_folder(const char *folder);
 void engine_stop(void);
 void engine_retry(const char *name);          /* forget a failed unpack so it is tried again */
-void engine_undo_last(void);                 /* puts the files of the last sort back where they came from */
+void engine_undo_last(void);
+void engine_browse(const char *path, bool fresh);   /* Storage page: lists a folder, then sizes its subfolders (fresh: measure again) */
+void engine_delete_path(const char *path);   /* Storage page: deletes a file or folder (after deletable_path) */
+/* the top folder of internal storage (st ST_INT) or the SD card; "" when the card isn't in */
+const char *storage_root(int st);
+/* true when the Storage page may delete this path; else why says why not */
+bool deletable_path(const char *path, char *why, size_t n);
+/* "Pokemon Emerald (USA)" from "Pokemon Emerald (USA).gba": the game's name without the file type */
+void game_name(char *out, size_t n, const char *file);
+/* "SD card / Roms / gba" from "/storage/XXXX-XXXX/Roms/gba" (and "Internal storage / ..." for internal) */
+void pretty_path(char *out, size_t n, const char *path);                 /* puts the files of the last sort back where they came from */
 extern int g_cache_hits;                      /* archive/disc checks answered from the saved cache (tests) */
 
 /* helpers shared with the UI */

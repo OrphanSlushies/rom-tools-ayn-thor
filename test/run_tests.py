@@ -289,6 +289,77 @@ s = host("fileas")
 check("the zip isn't deleted", os.path.exists(os.path.join(dld, "pics.zip")) or os.path.exists(os.path.join(SD, "gba", "pics.zip")), str(s["LOG"][-3:]))
 check("it's filed as it is", os.path.exists(os.path.join(SD, "gba", "pics.zip")), str(s["LOG"][-3:]))
 
+print("== Storage page: browsing, sizes and deleting")
+
+
+def hostp(mode, *paths):
+    r = run(HOST, ROOT, mode, *paths, timeout=600)
+    out = {"CAN": {}, "BR": {}, "LOG": [], "DEL": [], "BRPATH": None, "rc": r.returncode, "raw": r.stdout + r.stderr}
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if f[0] == "CAN":
+            out["CAN"][f[1]] = (f[2] == "1", f[3])
+        elif f[0] == "BR":
+            out["BR"][f[1]] = {"dir": f[2] == "1", "sized": f[3] == "1", "bytes": int(f[4]), "files": int(f[5]), "sys": f[6], "game": f[7]}
+        elif f[0] == "BRPATH":
+            out["BRPATH"] = (f[1], f[2] == "1")
+        elif f[0] == "LOG":
+            out["LOG"].append(f[1])
+        elif f[0] == "DEL":
+            out["DEL"].append((f[1], int(f[2]), int(f[3]), f[4] == "1"))
+    return out
+
+
+dld = fresh(files=[])
+IROOT = os.path.join(ROOT, "storage", "emulated", "0")
+SROOT = os.path.join(ROOT, "storage", SD_ID)
+for rel, size in (("gba/Pokemon Emerald (USA).gba", 300000), ("gba/Metroid Fusion (USA).gba", 500000), ("psx/FF7/disc1.bin", 700000), ("psx/FF7/disc2.bin", 200000)):
+    p = os.path.join(SD, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(b"r" * size)
+os.makedirs(os.path.join(IROOT, "Android", "data", "some.app"))
+open(os.path.join(IROOT, "Android", "data", "some.app", "save.dat"), "wb").write(b"s" * 1000)
+os.makedirs(os.path.join(IROOT, "Movies"))
+open(os.path.join(IROOT, "Movies", "clip.mp4"), "wb").write(b"m" * 4000)
+# a link from the Thor's storage to a folder outside it (never to a real system folder: this is a delete test)
+away = os.path.join(T, "away")
+shutil.rmtree(away, ignore_errors=True)
+os.makedirs(away)
+open(os.path.join(away, "keep.txt"), "w").write("outside the storage")
+os.symlink(away, os.path.join(IROOT, "Movies", "outside-link"))
+outside = os.path.join(T, "outside.txt")
+open(outside, "w").write("not on the Thor")
+os.makedirs(INT, exist_ok=True)
+s = hostp("browse", SD)
+check("Roms on the SD card lists its console folders", set(s["BR"]) == {"gba", "psx"} and s["BR"]["gba"]["sys"] == "gba", str(s["BR"]))
+check("...with each folder's size and file count", s["BR"].get("gba", {}).get("bytes") == 800000 and s["BR"].get("psx", {}).get("bytes") == 900000 and s["BR"]["psx"]["files"] == 2, str(s["BR"]))
+s = hostp("browse", os.path.join(SD, "gba"))
+check("a console folder lists its games by name with their size", s["BRPATH"] and s["BRPATH"][1] and s["BR"].get("Metroid Fusion (USA).gba", {}).get("game") == "Metroid Fusion (USA)" and s["BR"]["Metroid Fusion (USA).gba"]["bytes"] == 500000, str(s["BR"]))
+s = hostp("browse", os.path.join(IROOT, "Movies"))
+check("links are left out of the list", set(s["BR"]) == {"clip.mp4"}, str(s["BR"]))
+s = hostp("browse", away)
+check("folders outside internal storage and the SD card aren't listed", s["BR"] == {}, str(list(s["BR"])[:4]))
+s = hostp("browse", os.path.join(IROOT, "Movies", "outside-link"))
+check("...nor a folder reached through a link", s["BR"] == {}, str(list(s["BR"])[:4]))
+gone = [os.path.join(SD, "gba", "Metroid Fusion (USA).gba"), os.path.join(SD, "psx", "FF7")]
+kept = [os.path.join(IROOT, "Android", "data", "some.app"), IROOT, SROOT, INT, SD, dld, os.path.dirname(dld), outside,
+        os.path.join(IROOT, "Movies", "..", "Download"), os.path.join(IROOT, "Movies", "outside-link", "keep.txt")]
+s = hostp("delpath", *(gone + kept))
+check("delete runs", s["rc"] == 0, s["raw"][-300:])
+check("a game and a folder are deleted", not any(os.path.exists(p) for p in gone))
+check("everything else in those folders is kept", os.path.exists(os.path.join(SD, "gba", "Pokemon Emerald (USA).gba")) and os.path.isdir(os.path.join(SD, "psx")))
+check("refused: Android's app data, storage tops, ROM and Download folders, outside paths",
+      all(not s["CAN"][p][0] for p in kept) and os.path.exists(os.path.join(IROOT, "Android", "data", "some.app", "save.dat")) and os.path.exists(outside)
+      and os.path.isdir(dld) and os.path.isdir(INT) and os.path.isdir(SD) and os.path.exists(os.path.join(away, "keep.txt")), str({k[len(ROOT):]: v for k, v in s["CAN"].items()}))
+check("each deletion is logged with its size and where it was", any(l.startswith("Deleted Metroid Fusion (USA).gba (488 KB) from SD card / Roms / gba") for l in s["LOG"])
+      and any(l.startswith("Deleted folder FF7 (879 KB, 2 files) from SD card / Roms / psx") for l in s["LOG"]), str(s["LOG"][-6:]))
+check("...and every refusal says why", sum(1 for l in s["LOG"] if l.startswith("Didn't delete")) == len(kept), str(s["LOG"][-4:]))
+check("deletions are kept for the Activity page", [(os.path.basename(p), b, f, ok) for p, b, f, ok in s["DEL"]] == [("Metroid Fusion (USA).gba", 500000, 1, True), ("FF7", 900000, 2, True)], str(s["DEL"]))
+check("...and written to sort-log.txt", "Deleted folder FF7" in open(os.path.join(INT, "sort-log.txt")).read())
+s = hostp("browse", SD)
+check("the deletions are still listed after a restart", len(s["DEL"]) == 2, str(s["DEL"]))
+check("folder sizes are measured again after a delete", s["BR"].get("psx", {}).get("bytes") == 0 and s["BR"].get("gba", {}).get("bytes") == 300000, str(s["BR"]))
+
 print("== every screen renders (top and bottom screen, sanitizers on)")
 dld = fresh()
 host("sortonly")
@@ -297,25 +368,25 @@ for f in ("Lima.zip", "Charlie.chd", "Uniform.7z"):
 shots = os.path.join(T, "shots")
 shutil.rmtree(shots, ignore_errors=True)
 os.makedirs(shots)
-for mode in ("shots", "shots2"):
-    r = subprocess.run([os.path.abspath(HOST), ROOT, mode], cwd=shots, capture_output=True, text=True, timeout=600,
+for mode in ("shots", "shots2", "shots3"):
+    r = subprocess.run([os.path.abspath(HOST), ROOT, mode, SD, os.path.join(SD, "gba")], cwd=shots, capture_output=True, text=True, timeout=600,
                        env=dict(os.environ, ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000)))
     check("%s renders" % mode, r.returncode == 0, r.stderr[-400:])
 # the Glass UI Kit style, light and dark: every screen renders, and it really looks different
-for mode in ("shots", "shots2"):
+for mode in ("shots", "shots2", "shots3"):
     for light in (False, True):
         d = os.path.join(T, "shots_glass_" + ("light" if light else "dark"))
         os.makedirs(d, exist_ok=True)
         env = dict(os.environ, GLASS="1", ROMTOOLS_SPLIT_SD="1", ROMTOOLS_FAKE_FREE_SD=str((64 << 20) + 300000))
         if light:
             env["SYSLIGHT"] = "1"
-        r = subprocess.run([os.path.abspath(HOST), ROOT, mode], cwd=d, capture_output=True, text=True, timeout=600, env=env)
+        r = subprocess.run([os.path.abspath(HOST), ROOT, mode, SD, os.path.join(SD, "gba")], cwd=d, capture_output=True, text=True, timeout=600, env=env)
         check("Glass style %s renders (%s)" % (mode, "light" if light else "dark"), r.returncode == 0, r.stderr[-400:])
 gd = os.path.join(T, "shots_glass_dark")
 check("Glass screens written (preview, undo, Style switch)", all(os.path.exists(os.path.join(gd, f)) for f in ("top_sort.ppm", "top_preview.ppm", "bottom_undo.ppm", "top_settings_look.ppm")))
 if os.path.exists(os.path.join(gd, "top_sort.ppm")) and os.path.exists(os.path.join(shots, "top_sort.ppm")):
     check("Glass looks different from Clean", open(os.path.join(gd, "top_sort.ppm"), "rb").read() != open(os.path.join(shots, "top_sort.ppm"), "rb").read())
-need = ["top_preview.ppm", "bottom_preview.ppm", "top_undo.ppm", "bottom_undo.ppm", "top_activity_undo.ppm", "bottom_sort.ppm", "top_settings.ppm"]
+need = ["top_storage.ppm", "bottom_storage_games.ppm", "top_storage_delete.ppm", "bottom_deleted.ppm", "top_preview.ppm", "bottom_preview.ppm", "top_undo.ppm", "bottom_undo.ppm", "top_activity_undo.ppm", "bottom_sort.ppm", "top_settings.ppm"]
 check("new screens written", all(os.path.getsize(os.path.join(shots, f)) > 100000 for f in need if os.path.exists(os.path.join(shots, f))) and all(os.path.exists(os.path.join(shots, f)) for f in need))
 
 print()

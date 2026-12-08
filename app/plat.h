@@ -38,7 +38,7 @@ char *strchr(const char *, int); char *strrchr(const char *, int); char *strstr(
 int snprintf(char *, size_t, const char *, ...); int vsnprintf(char *, size_t, const char *, va_list);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 long strtol(const char *, char **, int); long long strtoll(const char *, char **, int);
-char *strerror(int);
+char *strerror(int); char *strdup(const char *);
 float sinf(float); float cosf(float);
 int open(const char *, int, ...); int close(int); ssize_t read(int, void *, size_t); ssize_t write(int, const void *, size_t);
 off_t lseek(int, off_t, int); ssize_t pread(int, void *, size_t, off_t); int fsync(int);

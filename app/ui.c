@@ -80,15 +80,17 @@ struct UiState {
     Scroll *cur_sc;
     bool again; double last_t; bool anim;
     /* pages */
-    int page;                /* 0 sort, 1 library, 2 activity, 3 settings */
+    int page;                /* 0 sort, 1 library, 2 activity, 3 settings, 4 storage (shown third: see k_order) */
     char folder[128]; bool in_folder;
+    char br_path[MAXP]; bool br_open; int br_sort;    /* Storage page: the open folder; sort 0 name, 1 biggest first */
+    char m_path[MAXP]; int m_files; bool m_sized, m_games;
     int modal;               /* see M_* */
     char m_name[256]; int m_storage, m_kind, m_sys, m_nparts; long long m_size, m_unpacked; bool m_dir, m_failed; char m_note[300]; char m_dext[8]; bool pick_all;
     int picker_target;       /* 0 downloads, 1 internal, 2 sd */
     char picker_path[MAXP]; char (*picker_dirs)[256]; int picker_n; char picker_loaded[MAXP];
     int log_seen;
     /* per window: scroll positions, background cache, screens */
-    Scroll sc_dl, sc_lib, sc_dir, sc_log, sc_set, sc_pick, sc_sys, sc_prev, sc_undo;
+    Scroll sc_dl, sc_lib, sc_dir, sc_log, sc_set, sc_pick, sc_sys, sc_prev, sc_undo, sc_br, sc_del;
     uint32_t *bg; int bgw, bgh; const void *bgt; Rect shadow_r[2]; float shadow_rad[2];
     int screens, here; bool other_open; int action;
 };
@@ -103,6 +105,8 @@ static UiState *Up;
 #define sc_sys (U.sc_sys)
 #define sc_prev (U.sc_prev)
 #define sc_undo (U.sc_undo)
+#define sc_br (U.sc_br)
+#define sc_del (U.sc_del)
 #define g_bg (U.bg)
 #define g_bgw (U.bgw)
 #define g_bgh (U.bgh)
@@ -110,7 +114,7 @@ static UiState *Up;
 #define g_shadow_r (U.shadow_r)
 #define g_shadow_rad (U.shadow_rad)
 
-enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO };
+enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO, M_BR_ENTRY, M_BR_CONFIRM, M_DELETED };
 
 
 #define S(v) ((v) * U.u)
@@ -299,7 +303,7 @@ static float text_wrap(Canvas *c, int st, float x, float y, float maxw, const ch
     return yy - y;
 }
 
-enum { IC_SORT, IC_LIB, IC_LOG, IC_GEAR, IC_CHEV_R, IC_CHEV_L, IC_SD, IC_CHIP, IC_FOLDER, IC_CHECK, IC_CLOCK, IC_WARN, IC_BOX, IC_FILE, IC_UP, IC_REFRESH, IC_SCREENS, IC_SCREENS_T, IC_SCREENS_B, IC_UNDO };
+enum { IC_SORT, IC_LIB, IC_LOG, IC_GEAR, IC_CHEV_R, IC_CHEV_L, IC_SD, IC_CHIP, IC_FOLDER, IC_CHECK, IC_CLOCK, IC_WARN, IC_BOX, IC_FILE, IC_UP, IC_REFRESH, IC_SCREENS, IC_SCREENS_T, IC_SCREENS_B, IC_UNDO, IC_TRASH };
 
 static void icon(Canvas *c, int k, float cx, float cy, float s, uint32_t col)
 {
@@ -439,6 +443,18 @@ static void icon(Canvas *c, int k, float cx, float cy, float s, uint32_t col)
         gfx_line(c, px, py, cx - s * 0.14f, py, w, col);
         break;
     }
+    case IC_TRASH:
+        /* a bin: lid with a handle, body narrowing to the bottom, two ribs */
+        gfx_line(c, cx - s * 0.32f, cy - s * 0.24f, cx + s * 0.32f, cy - s * 0.24f, w, col);
+        gfx_line(c, cx - s * 0.10f, cy - s * 0.24f, cx - s * 0.08f, cy - s * 0.34f, w, col);
+        gfx_line(c, cx - s * 0.08f, cy - s * 0.34f, cx + s * 0.08f, cy - s * 0.34f, w, col);
+        gfx_line(c, cx + s * 0.08f, cy - s * 0.34f, cx + s * 0.10f, cy - s * 0.24f, w, col);
+        gfx_line(c, cx - s * 0.24f, cy - s * 0.16f, cx - s * 0.19f, cy + s * 0.34f, w, col);
+        gfx_line(c, cx + s * 0.24f, cy - s * 0.16f, cx + s * 0.19f, cy + s * 0.34f, w, col);
+        gfx_line(c, cx - s * 0.19f, cy + s * 0.34f, cx + s * 0.19f, cy + s * 0.34f, w, col);
+        gfx_line(c, cx - s * 0.07f, cy - s * 0.06f, cx - s * 0.06f, cy + s * 0.22f, w * 0.8f, col);
+        gfx_line(c, cx + s * 0.07f, cy - s * 0.06f, cx + s * 0.06f, cy + s * 0.22f, w * 0.8f, col);
+        break;
     }
 }
 
@@ -585,13 +601,18 @@ static void row_bg(Canvas *c, Rect r, uint32_t id)
 }
 
 /* ------------------------------------------------------------------ layout pieces */
-static const char *k_pages[4] = { "Sort", "Library", "Activity", "Settings" };
+#define NPAGES 5
+enum { PG_SORT, PG_LIB, PG_ACT, PG_SET, PG_STORE };
+/* the tabs, left to right: Sort, Library, Storage, Activity, Settings */
+static const int k_order[NPAGES] = { PG_SORT, PG_LIB, PG_STORE, PG_ACT, PG_SET };
+static const char *k_pages[NPAGES] = { "Sort", "Library", "Storage", "Activity", "Settings" };
+static int tab_of(int page) { for (int i = 0; i < NPAGES; i++) { if (k_order[i] == page) { return i; } } return 0; }
 
 static void go_page(int p)
 {
-    if (p < 0) { p = 3; }
-    if (p > 3) { p = 0; }
+    if (p < 0 || p >= NPAGES) { p = PG_SORT; }
     U.page = p; U.in_folder = false; U.modal = M_NONE;
+    if (p == PG_STORE) { U.br_open = false; engine_refresh(); }
     if (p == 0) { engine_refresh(); }
     if (p == 1 && !E.lib_valid) { engine_scan_library(); }
     if (p == 2) { sc_log.follow_end = true; }
@@ -641,19 +662,19 @@ static void header(Canvas *c, Rect r)
     float scr_w = U.screens >= 2 ? D(g_rm.icon_btn_w) + S(20) : 0;
     /* tabs: as wide as the longest label needs, right aligned; narrower (and a smaller title) when tight */
     float tw = 0;
-    for (int i = 0; i < 4; i++) { float w = gfx_text_w(T_STRONG, k_pages[i]); if (w > tw) { tw = w; } }
+    for (int i = 0; i < NPAGES; i++) { float w = gfx_text_w(T_STRONG, k_pages[i]); if (w > tw) { tw = w; } }
     tw += S(64);
     int ts = T_TITLE;
     float room = r.w - S(8) - scr_w - S(20) - S(40);
-    if (gfx_text_w(ts, "ROM Tools") + tw * 4 > room) { tw = (tw - S(64)) + S(36); }
-    if (gfx_text_w(ts, "ROM Tools") + tw * 4 > room) { ts = T_SECTION; }
+    if (gfx_text_w(ts, "ROM Tools") + tw * NPAGES > room) { tw = (tw - S(64)) + S(36); }
+    if (gfx_text_w(ts, "ROM Tools") + tw * NPAGES > room) { ts = T_SECTION; }
     text(c, ts, x, cy - gfx_line_h(ts) / 2, "ROM Tools", T->fg);
     x += gfx_text_w(ts, "ROM Tools") + S(22);
     uint32_t col;
     const char *st = auto_state(&col);
     romui_tone tone = col == T->good ? ROMUI_TONE_GOOD : col == T->acc ? ROMUI_TONE_ACCENT : ROMUI_TONE_MUTED;
     float sh = D(g_rm.seg_h) + S(8);
-    Rect seg = rect(r.x + r.w - tw * 4 - D(4), cy - sh / 2, tw * 4 + D(4), sh);
+    Rect seg = rect(r.x + r.w - tw * NPAGES - D(4), cy - sh / 2, tw * NPAGES + D(4), sh);
     float right = seg.x - S(20);
     if (U.screens >= 2)
     {
@@ -687,14 +708,14 @@ static void header(Canvas *c, Rect r)
         romui_fill_circle(R(c), (x + d / 2) / DPX, cy / DPX, d * 0.29f / DPX, romui_tone_color(&g_rt, tone));
     }
     /* the tabs, one tap target per segment */
-    if (g_glass) { glass_segment(c, &GT, seg, (const char *const *)k_pages, 4, U.page); }
-    else { romui_segment(R(c), RR(seg), (const char *const *)k_pages, 4, U.page); }
-    float in = g_glass ? D(3) : D(2), cw = (seg.w - in * 2) / 4;
-    for (int i = 0; i < 4; i++)
+    if (g_glass) { glass_segment(c, &GT, seg, (const char *const *)k_pages, NPAGES, tab_of(U.page)); }
+    else { romui_segment(R(c), RR(seg), (const char *const *)k_pages, NPAGES, tab_of(U.page)); }
+    float in = g_glass ? D(3) : D(2), cw = (seg.w - in * 2) / NPAGES;
+    for (int i = 0; i < NPAGES; i++)
     {
         Rect b = rect(seg.x + in + cw * i, seg.y + in, cw, seg.h - in * 2);
         uint32_t id = hash_id("nav", i);
-        if (hit(id, b, true)) { go_page(i); }
+        if (hit(id, b, true)) { go_page(k_order[i]); }
         if (focused(id)) { focus_ring(c, b, g_glass ? b.h / 2 : D(g_rm.radius_ctrl - 1)); }
     }
 }
@@ -1058,13 +1079,256 @@ static void page_folder(Canvas *c, Rect cr)
         float cw = chip_w(stn);
         chip(c, r.x + r.w - S(24), r.y + rh / 2, stn, d->storage == ST_SD ? T->acc : T->acc2, true);
         float tx = r.x + S(96), maxw = r.w - S(96) - cw - S(48);
-        text_fit(c, T_BODY, tx, r.y + S(16), maxw, d->name, T->fg, true);
-        char meta[120], a[32];
+        char game[300];
+        if (s >= 0 && !d->dir) { game_name(game, sizeof game, d->name); } else { snprintf(game, sizeof game, "%s", d->name); }
+        text_fit(c, T_BODY, tx, r.y + S(16), maxw, game, T->fg, true);
+        char meta[400], a[32];
         fmt_size(a, sizeof a, (double)d->bytes);
-        if (d->dir) { snprintf(meta, sizeof meta, "Folder  ·  %d files  ·  %s", d->files, a); } else { snprintf(meta, sizeof meta, "%s", a); }
+        if (d->dir) { snprintf(meta, sizeof meta, "Folder  ·  %d files  ·  %s", d->files, a); }
+        else if (s >= 0) { snprintf(meta, sizeof meta, "%s  ·  %s", a, d->name); }
+        else { snprintf(meta, sizeof meta, "%s", a); }
         text_fit(c, T_SMALL, tx, r.y + S(16) + gfx_line_h(T_BODY) + S(4), maxw, meta, T->mut, false);
     }
     scroll_end(c, &sc_dir, E.ndir * (rh + gap));
+}
+
+static void sys_look(int s, const char **tag, int *maker);
+static uint32_t maker_col(int m);
+/* ------------------------------------------------------------------ Storage page
+   The overview shows both storages (size, used, free) and quick ways into the ROM and Download folders.
+   Opening one browses its folders: every file and folder with its size (folders are measured one by one
+   after the list appears), console folders by their system name, games by their name. Anything the app
+   may delete (see deletable_path) has a Delete button, which always asks first. */
+static void br_open(const char *path, bool fresh)
+{
+    snprintf(U.br_path, sizeof U.br_path, "%s", path);
+    U.br_open = true; sc_br.off = 0; U.again = true;
+    engine_browse(path, fresh);
+}
+
+static bool br_here(void) { return E.br_valid && !strcmp(E.br_path, U.br_path); }
+
+/* the folder that holds U.br_path; false at the top of a storage */
+static bool br_up(void)
+{
+    for (int st = 0; st < 2; st++)
+    {
+        const char *root = storage_root(st);
+        if (root[0] && !strcmp(U.br_path, root)) { return false; }
+    }
+    char *sl = strrchr(U.br_path, '/');
+    if (!sl || sl == U.br_path) { return false; }
+    *sl = 0;
+    return true;
+}
+
+static void storage_card(Canvas *c, Rect r, int st)
+{
+    const char *root = storage_root(st);
+    bool ok = (st == ST_SD ? E.sd_ok : E.int_ok) && root[0] && E.total_b[st] > 0;
+    uint32_t id = hash_id("stc", st);
+    row_bg(c, r, id);
+    if (hit(id, r, ok)) { br_open(root, true); }
+    float pad = S(32);
+    gfx_circle(c, r.x + pad + S(36), r.y + pad + S(36), S(36), argb_a(T->acc, 36));
+    icon(c, st == ST_SD ? IC_SD : IC_CHIP, r.x + pad + S(36), r.y + pad + S(36), S(44), T->acc);
+    float tx = r.x + pad + S(96), tw = r.w - pad * 2 - S(96) - S(40);
+    text_fit(c, T_STRONG, tx, r.y + pad, tw, st == ST_SD ? "SD card" : "Internal storage", T->fg, false);
+    if (!ok)
+    {
+        text_fit(c, T_SMALL, tx, r.y + pad + gfx_line_h(T_STRONG) + S(6), tw, st == ST_SD ? "No SD card found" : "Not available", T->mut, false);
+        return;
+    }
+    icon(c, IC_CHEV_R, r.x + r.w - S(40), r.y + pad + S(36), S(40), T->mut);
+    char a[32], b[32], f[32], line[160];
+    long long used = E.total_b[st] - E.free_b[st];
+    fmt_size(a, sizeof a, (double)used); fmt_size(b, sizeof b, (double)E.total_b[st]); fmt_size(f, sizeof f, (double)E.free_b[st]);
+    snprintf(line, sizeof line, "%s used of %s", a, b);
+    text_fit(c, T_SMALL, tx, r.y + pad + gfx_line_h(T_STRONG) + S(6), tw, line, T->mut, false);
+    double frac = (double)used / (double)E.total_b[st];
+    float by = r.y + r.h - pad - S(14) - gfx_line_h(T_SMALL) - S(14);
+    bar(c, rect(r.x + pad, by, r.w - pad * 2, S(14)), frac, frac > 0.92 ? T->warn : T->acc);
+    snprintf(line, sizeof line, "%s free", f);
+    float lw = gfx_text_w(T_SMALL, line);
+    text(c, T_SMALL, r.x + r.w - pad - lw, by + S(26), line, frac > 0.92 ? T->warn : T->fg);
+    text_fit(c, T_SMALL, r.x + pad, by + S(26), r.w - pad * 2 - lw - S(24), root, T->mut, true);
+}
+
+static void page_storage_home(Canvas *c, Rect cr)
+{
+    float y = page_header(c, cr, "Storage", "What's on your Thor, folder by folder. Tap a storage to look inside.", 0);
+    float x = cr.x + S(40), w = cr.w - S(80);
+    y += progress_card(c, x, y, w, PA_STORE);
+    float ch = S(230), gap = S(20);
+    if (U.wide)
+    {
+        storage_card(c, rect(x, y, (w - gap) / 2, ch), ST_INT);
+        storage_card(c, rect(x + (w + gap) / 2, y, (w - gap) / 2, ch), ST_SD);
+        y += ch + S(28);
+    }
+    else
+    {
+        storage_card(c, rect(x, y, w, ch), ST_INT);
+        y += ch + gap;
+        storage_card(c, rect(x, y, w, ch), ST_SD);
+        y += ch + S(28);
+    }
+    text(c, T_TINY, x + S(4), y, "GO STRAIGHT TO", T->mut);
+    y += gfx_line_h(T_TINY) + S(12);
+    struct { const char *label, *path; int ic; bool ok; } q[3] = {
+        { "Games on the SD card", E.cfg.sd_roms, IC_SD, E.sd_ok && E.cfg.sd_roms[0] && is_dir(E.cfg.sd_roms) },
+        { "Games on internal storage", E.cfg.int_roms, IC_CHIP, E.cfg.int_roms[0] && is_dir(E.cfg.int_roms) },
+        { "Downloads", E.cfg.downloads, IC_FOLDER, E.cfg.downloads[0] && is_dir(E.cfg.downloads) },
+    };
+    float rh = S(96), cols = U.wide ? 3 : 1, cw = (w - (cols - 1) * S(16)) / cols;
+    for (int i = 0, k = 0; i < 3; i++)
+    {
+        if (!q[i].ok) { continue; }
+        Rect r = rect(x + (k % (int)cols) * (cw + S(16)), y + (k / (int)cols) * (rh + S(12)), cw, rh);
+        if (r.y + r.h > cr.y + cr.h - S(16)) { break; }
+        uint32_t id = hash_id("stq", i);
+        row_bg(c, r, id);
+        if (hit(id, r, true)) { br_open(q[i].path, false); }
+        icon(c, q[i].ic, r.x + S(48), r.y + rh / 2, S(40), T->acc);
+        text_fit(c, T_BODY, r.x + S(88), r.y + (rh - gfx_line_h(T_BODY)) / 2, r.w - S(140), q[i].label, T->fg, false);
+        icon(c, IC_CHEV_R, r.x + r.w - S(36), r.y + rh / 2, S(36), T->mut);
+        k++;
+    }
+}
+
+/* display order of the folder: by name (as the engine sorts it) or biggest first */
+static int *g_br_ord; static int g_br_cap;
+static int cmp_br_size(const void *a, const void *b)
+{
+    const BrEntry *x = &E.br[*(const int *)a], *y = &E.br[*(const int *)b];
+    if (x->bytes != y->bytes) { return x->bytes > y->bytes ? -1 : 1; }
+    return strcasecmp(x->name, y->name);
+}
+
+static void page_storage(Canvas *c, Rect cr)
+{
+    if (!U.br_open) { page_storage_home(c, cr); return; }
+    float x = cr.x + S(40), w = cr.w - S(80);
+    float bw = button_w("Back", S(76), true);
+    if (button(c, "brback", 0, rect(x, cr.y + S(34), bw, S(76)), "Back", B_NORMAL, true, IC_CHEV_L) || (U.back && U.modal == M_NONE))
+    {
+        U.back = false; U.again = true;
+        if (br_up()) { br_open(U.br_path, false); } else { U.br_open = false; }
+        return;
+    }
+    const char *sortl = U.br_sort ? "Biggest first" : "A to Z";
+    float sw = button_w(sortl, S(76), false);
+    if (button(c, "brsort", 0, rect(cr.x + cr.w - S(40) - sw, cr.y + S(34), sw, S(76)), sortl, B_NORMAL, true, -1)) { U.br_sort = !U.br_sort; sc_br.off = 0; }
+    /* title: the folder's name (or the storage's), its system's name for a console folder */
+    const char *nm = strrchr(U.br_path, '/');
+    nm = nm ? nm + 1 : U.br_path;
+    char title[300];
+    int sys = sys_by_folder(nm);
+    bool top = !strcmp(U.br_path, storage_root(ST_INT)) || (E.sd_root[0] && !strcmp(U.br_path, E.sd_root));
+    if (top) { snprintf(title, sizeof title, "%s", !strcmp(U.br_path, storage_root(ST_INT)) ? "Internal storage" : "SD card"); }
+    else if (br_here() && E.br_games && sys >= 0) { snprintf(title, sizeof title, "%s", sys_title(sys)); }
+    else { snprintf(title, sizeof title, "%s", nm); }
+    char where[MAXP], sub[MAXP + 120];
+    pretty_path(where, sizeof where, U.br_path);
+    long long tb = 0; int tf = 0;
+    if (br_here()) { for (int i = 0; i < E.nbr; i++) { tb += E.br[i].bytes; tf += E.br[i].files; } }
+    char sz[32];
+    fmt_size(sz, sizeof sz, (double)tb);
+    if (!br_here()) { snprintf(sub, sizeof sub, "%s  ·  reading…", where); }
+    else if (E.br_games) { snprintf(sub, sizeof sub, "%s  ·  %d game file%s  ·  %s%s", where, tf, tf == 1 ? "" : "s", E.br_sizing ? "at least " : "", sz); }
+    else { snprintf(sub, sizeof sub, "%s  ·  %d item%s  ·  %s%s", where, E.nbr, E.nbr == 1 ? "" : "s", E.br_sizing ? "at least " : "", sz); }
+    Rect hc = rect(cr.x + bw + S(20), cr.y, cr.w - bw - sw - S(40), cr.h);
+    float y = page_header(c, hc, title, sub, 0);
+    y += progress_card(c, x, y, w, PA_STORE);
+    Rect view = rect(x - S(8), y, w + S(16), cr.y + cr.h - S(24) - y);
+    if (!br_here()) { return; }
+    if (E.nbr == 0) { text(c, T_BODY, x, y + S(20), "This folder is empty.", T->mut); return; }
+    if (g_br_cap < E.nbr) { int *n = realloc(g_br_ord, sizeof(int) * (size_t)E.nbr); if (!n) { return; } g_br_ord = n; g_br_cap = E.nbr; }
+    for (int i = 0; i < E.nbr; i++) { g_br_ord[i] = i; }
+    if (U.br_sort) { qsort(g_br_ord, (size_t)E.nbr, sizeof(int), cmp_br_size); }
+    long long biggest = 1;
+    for (int i = 0; i < E.nbr; i++) { if (E.br[i].bytes > biggest) { biggest = E.br[i].bytes; } }
+    scroll_begin(c, &sc_br, view);
+    float rh = S(120), gap = S(10);
+    for (int v = 0; v < E.nbr; v++)
+    {
+        float ry = y + v * (rh + gap) - sc_br.off;
+        if (ry + rh < view.y - rh - gap || ry > view.y + view.h + rh + gap) { continue; }
+        int i = g_br_ord[v];
+        BrEntry *d = &E.br[i];
+        char full[MAXP], why[160];
+        snprintf(full, sizeof full, "%s/%s", U.br_path, d->name);
+        bool can_del = !E.prog.busy && deletable_path(full, why, sizeof why);
+        Rect r = rect(x, ry, w, rh);
+        uint32_t id = hash_id("bre", i);
+        float dbw = S(84);
+        row_bg(c, r, id);
+        /* Delete button on the right of anything that may be deleted */
+        if (deletable_path(full, why, sizeof why))
+        {
+            Rect db = rect(r.x + r.w - dbw - S(16), r.y + (rh - S(76)) / 2, dbw, S(76));
+            if (button(c, "brdel", i, db, "", B_NORMAL, can_del, IC_TRASH))
+            {
+                U.modal = M_BR_CONFIRM;
+                snprintf(U.m_path, sizeof U.m_path, "%s", full);
+                snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
+                U.m_dir = d->dir; U.m_size = d->bytes; U.m_files = d->files; U.m_sized = d->sized; U.m_games = E.br_games;
+            }
+        }
+        else { dbw = 0; }
+        if (hit(id, rect(r.x, r.y, r.w - dbw - S(24), r.h), true))
+        {
+            if (d->dir) { br_open(full, false); }
+            else
+            {
+                U.modal = M_BR_ENTRY;
+                snprintf(U.m_path, sizeof U.m_path, "%s", full);
+                snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
+                U.m_dir = false; U.m_size = d->bytes; U.m_files = 1; U.m_sized = true; U.m_games = E.br_games;
+            }
+        }
+        /* left: icon (the console's tag on a system folder); then the name, details and a size bar */
+        if (d->sys >= 0)
+        {
+            const char *tag; int maker;
+            sys_look(d->sys, &tag, &maker);
+            Rect tr = rect(r.x + S(16), r.y + (rh - S(64)) / 2, S(76), S(64));
+            gfx_rrect(c, tr, S(14), argb_a(maker_col(maker), 46), argb_a(maker_col(maker), 46));
+            text_center(c, T_TINY, tr, tag, maker_col(maker));
+        }
+        else { icon(c, d->dir ? IC_FOLDER : IC_FILE, r.x + S(52), r.y + rh / 2, S(48), d->dir ? T->acc : T->mut); }
+        char a[32], meta[400];
+        fmt_size(a, sizeof a, (double)d->bytes);
+        const char *size_txt = d->sized ? a : "…";
+        float sizew = gfx_text_w(T_STRONG, "000.00 GB");
+        float tx = r.x + S(104), maxw = r.w - S(104) - dbw - S(40) - sizew - S(24);
+        char shown[300];
+        if (d->sys >= 0) { snprintf(shown, sizeof shown, "%s", sys_title(d->sys)); }
+        else if (!d->dir && E.br_games) { game_name(shown, sizeof shown, d->name); }
+        else { snprintf(shown, sizeof shown, "%s", d->name); }
+        text_fit(c, T_BODY, tx, r.y + S(18), maxw, shown, T->fg, true);
+        if (d->dir && !d->sized) { snprintf(meta, sizeof meta, "%s  ·  measuring…", d->sys >= 0 ? d->name : "Folder"); }
+        else if (d->sys >= 0) { snprintf(meta, sizeof meta, "%s  ·  %d file%s", d->name, d->files, d->files == 1 ? "" : "s"); }
+        else if (d->dir) { snprintf(meta, sizeof meta, "Folder  ·  %d file%s", d->files, d->files == 1 ? "" : "s"); }
+        else
+        {
+            const char *dot = strrchr(d->name, '.');
+            char ext[16] = "File";
+            if (dot && dot[1] && strlen(dot + 1) < 8) { int k = 0; for (const char *p = dot + 1; *p && k < 14; p++) { ext[k++] = (char)((*p >= 'a' && *p <= 'z') ? *p - 32 : *p); } ext[k] = 0; }
+            if (E.br_games) { snprintf(meta, sizeof meta, "%s  ·  %s", ext, d->name); } else { snprintf(meta, sizeof meta, "%s file", ext); }
+        }
+        text_fit(c, T_SMALL, tx, r.y + S(18) + gfx_line_h(T_BODY) + S(4), maxw, meta, T->mut, true);
+        /* size on the right, with a bar showing its share next to the biggest item here */
+        float sx = r.x + r.w - dbw - S(40) - sizew;
+        float stw = gfx_text_w(T_STRONG, size_txt);
+        text(c, T_STRONG, sx + sizew - stw, r.y + S(22), size_txt, d->sized ? T->fg : T->mut);
+        if (d->sized && d->bytes > 0)
+        {
+            double f = (double)d->bytes / (double)biggest;
+            bar(c, rect(sx, r.y + rh - S(36), sizew, S(8)), f < 0.03 ? 0.03 : f, T->acc);
+        }
+    }
+    scroll_end(c, &sc_br, E.nbr * (rh + gap));
 }
 
 /* ------------------------------------------------------------------ Activity page */
@@ -1102,6 +1366,32 @@ static float undo_card(Canvas *c, float x, float y, float w)
     return h + S(20);
 }
 
+/* "Deleted files ... View" card; returns its height (0 when nothing was deleted) */
+static float deleted_card(Canvas *c, float x, float y, float w)
+{
+    if (E.ndels <= 0) { return 0; }
+    float h = S(124);
+    Rect r = rect(x, y, w, h);
+    card(c, r, D(g_rm.radius_card), false);
+    float bh = S(72), bw = button_w("View all", bh, false);
+    if (button(c, "dels", 0, rect(r.x + r.w - bw - S(24), r.y + (h - bh) / 2, bw, bh), "View all", B_NORMAL, true, -1)) { U.modal = M_DELETED; sc_del.off = 0; U.again = true; }
+    gfx_circle(c, r.x + S(58), r.y + h / 2, S(32), argb_a(T->bad, 36));
+    icon(c, IC_TRASH, r.x + S(58), r.y + h / 2, S(40), T->bad);
+    long long tot = 0;
+    for (int i = 0; i < E.ndels; i++) { tot += E.dels[i].bytes; }
+    DelRec *last = &E.dels[E.ndels - 1];
+    const char *nm = strrchr(last->path, '/');
+    char a[32], b[32], wt[48], l1[160], l2[400];
+    fmt_size(a, sizeof a, (double)tot); fmt_size(b, sizeof b, (double)last->bytes);
+    when_text(wt, sizeof wt, last->when);
+    snprintf(l1, sizeof l1, "Deleted: %d item%s, %s freed", E.ndels, E.ndels == 1 ? "" : "s", a);
+    snprintf(l2, sizeof l2, "Last: %s (%s), %s", nm ? nm + 1 : last->path, b, wt);
+    float tx = r.x + S(110), tw = r.w - S(110) - bw - S(48);
+    text_fit(c, T_BODY, tx, r.y + S(22), tw, l1, T->fg, false);
+    text_fit(c, T_SMALL, tx, r.y + S(22) + gfx_line_h(T_BODY) + S(6), tw, l2, T->mut, true);
+    return h + S(20);
+}
+
 static void page_activity(Canvas *c, Rect cr)
 {
     float right = cr.x + cr.w - S(40);
@@ -1113,6 +1403,7 @@ static void page_activity(Canvas *c, Rect cr)
     float x = cr.x + S(40), w = cr.w - S(80);
     y += progress_card(c, x, y, w, -1);
     y += undo_card(c, x, y, w);
+    y += deleted_card(c, x, y, w);
     Rect view = rect(x, y, w, cr.y + cr.h - S(24) - y);
     card(c, view, S(24), false);
     Rect inner = inset(view, S(20));
@@ -1571,7 +1862,12 @@ static void modal_entry(Canvas *c)
 static void modal_confirm(Canvas *c, bool del)
 {
     char msg[700];
-    if (del) { snprintf(msg, sizeof msg, "%s will be deleted from %s. This can't be undone.", U.m_name, U.m_storage == ST_SD ? "the SD card" : "internal storage"); }
+    if (del)
+    {
+        char sz[32];
+        fmt_size(sz, sizeof sz, (double)U.m_size);
+        snprintf(msg, sizeof msg, "%s (%s) will be deleted from %s / %s. Deleted files don't go to a bin and can't be brought back.", U.m_name, sz, U.m_storage == ST_SD ? "SD card" : "Internal storage", U.folder);
+    }
     else { snprintf(msg, sizeof msg, "Everything in %s will be moved to %s. Files that are already there are kept, and nothing is overwritten.", U.m_name, U.m_storage == ST_SD ? "the SD card" : "internal storage"); }
     const char *labels0[2] = { "Cancel", del ? "Delete" : "Move" };
     float mw = S(1000) > U.w - S(60) ? U.w - S(60) : S(1000);
@@ -1901,6 +2197,131 @@ static void modal_undo(Canvas *c)
     if (k == 1) { engine_undo_last(); engine_log("Undoing the last sort…"); close_modal(); }
 }
 
+/* ------------------------------------------------------------------ Storage page dialogs */
+/* a file on the Storage page: what it is, where, how big; Delete asks again */
+static void modal_br_entry(Canvas *c)
+{
+    char why[200];
+    bool can = deletable_path(U.m_path, why, sizeof why) && !E.prog.busy;
+    const char *labels[2] = { "Close", "Delete…" };
+    float mw = S(1200) > U.w - S(60) ? U.w - S(60) : S(1200);
+    char game[300], sz[32], line[200], where[MAXP], parent[MAXP];
+    game_name(game, sizeof game, U.m_name);
+    fmt_size(sz, sizeof sz, (double)U.m_size);
+    snprintf(parent, sizeof parent, "%s", U.m_path);
+    char *sl = strrchr(parent, '/'); if (sl) { *sl = 0; }
+    pretty_path(where, sizeof where, parent);
+    const char *dot = strrchr(U.m_name, '.');
+    snprintf(line, sizeof line, "%s  ·  %s", dot && dot[1] ? dot + 1 : "File", sz);
+    float note_h = !can && why[0] ? gfx_line_h(T_SMALL) + S(10) : 0;
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(10) + gfx_line_h(T_SMALL) + S(16) + gfx_line_h(T_BODY) + S(8) + gfx_line_h(T_SMALL) + note_h + S(40) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    text_fit(c, T_SECTION, x, y, w, U.m_games ? game : U.m_name, T->fg, true);
+    y += gfx_line_h(T_SECTION) + S(10);
+    text_fit(c, T_SMALL, x, y, w, U.m_name, T->mut, true);
+    y += gfx_line_h(T_SMALL) + S(16);
+    text(c, T_BODY, x, y, line, T->fg);
+    y += gfx_line_h(T_BODY) + S(8);
+    text_fit(c, T_SMALL, x, y, w, where, T->mut, true);
+    y += gfx_line_h(T_SMALL) + S(10);
+    if (!can && why[0]) { text_fit(c, T_SMALL, x, y, w, why, T->warn, false); }
+    int kinds[2] = { B_QUIET, B_DANGER };
+    bool en[2] = { true, can };
+    int k = modal_buttons(c, r, "bren", labels, kinds, en, 2);
+    if (k == 0 || U.back) { U.back = false; close_modal(); }
+    if (k == 1) { U.modal = M_BR_CONFIRM; U.again = true; }
+}
+
+/* the one place the Storage page deletes: says exactly what goes, how big it is and where it is */
+static void modal_br_confirm(Canvas *c)
+{
+    char sz[32], what[200], where[MAXP], parent[MAXP], game[300];
+    fmt_size(sz, sizeof sz, (double)U.m_size);
+    if (U.m_dir && !U.m_sized) { snprintf(what, sizeof what, "Folder  ·  still measuring its size"); }
+    else if (U.m_dir) { snprintf(what, sizeof what, "Folder  ·  %d file%s  ·  %s", U.m_files, U.m_files == 1 ? "" : "s", sz); }
+    else { snprintf(what, sizeof what, "File  ·  %s", sz); }
+    snprintf(parent, sizeof parent, "%s", U.m_path);
+    char *sl = strrchr(parent, '/'); if (sl) { *sl = 0; }
+    pretty_path(where, sizeof where, parent);
+    game_name(game, sizeof game, U.m_name);
+    const char *warn = U.m_dir ? "Everything inside this folder is deleted too. Deleted files don't go to a bin and can't be brought back."
+                               : "Deleted files don't go to a bin and can't be brought back.";
+    const char *labels[2] = { "Cancel", "Delete" };
+    float mw = S(1100) > U.w - S(60) ? U.w - S(60) : S(1100);
+    float warn_h = text_wrap(c, T_SMALL, 0, 0, mw - S(80) - S(56), warn, 0, false);
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(24) + gfx_line_h(T_STRONG) + S(8) + gfx_line_h(T_SMALL) * 2 + S(4) + S(24) + warn_h + S(36) + S(28) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    text(c, T_SECTION, x, y, U.m_dir ? "Delete this folder for good?" : U.m_games ? "Delete this game for good?" : "Delete this file for good?", T->fg);
+    y += gfx_line_h(T_SECTION) + S(24);
+    text_fit(c, T_STRONG, x, y, w, U.m_games && !U.m_dir ? game : U.m_name, T->fg, true);
+    y += gfx_line_h(T_STRONG) + S(8);
+    text_fit(c, T_SMALL, x, y, w, what, T->fg, false);
+    y += gfx_line_h(T_SMALL) + S(4);
+    text_fit(c, T_SMALL, x, y, w, where, T->mut, true);
+    y += gfx_line_h(T_SMALL) + S(24);
+    /* the warning, in a tinted box with a warning sign */
+    Rect wb = rect(x, y, w, warn_h + S(36));
+    gfx_rrect(c, wb, S(16), argb_a(T->bad, 30), argb_a(T->bad, 30));
+    icon(c, IC_WARN, wb.x + S(30), wb.y + wb.h / 2, S(36), T->bad);
+    text_wrap(c, T_SMALL, wb.x + S(56), wb.y + S(18), wb.w - S(56) - S(20), warn, T->fg, true);
+    int kinds[2] = { B_QUIET, B_DANGER };
+    int k = modal_buttons(c, r, "brcf", labels, kinds, NULL, 2);
+    if (k == 0 || U.back) { U.back = false; close_modal(); }
+    if (k == 1)
+    {
+        engine_delete_path(U.m_path);
+        close_modal();
+    }
+}
+
+/* Activity > Deleted: everything deleted from the Library or the Storage page, newest first */
+static void modal_deleted(Canvas *c)
+{
+    const char *labels[1] = { "Close" };
+    float mw = S(1500) > U.w - S(60) ? U.w - S(60) : S(1500);
+    Rect r = modal_frame(c, mw, U.h - S(80));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    long long tot = 0;
+    for (int i = 0; i < E.ndels; i++) { tot += E.dels[i].bytes; }
+    char sz[32], sub[120];
+    fmt_size(sz, sizeof sz, (double)tot);
+    text(c, T_SECTION, x, y, "Deleted files", T->fg);
+    y += gfx_line_h(T_SECTION) + S(6);
+    snprintf(sub, sizeof sub, "%d deletion%s  ·  %s freed  ·  newest first", E.ndels, E.ndels == 1 ? "" : "s", sz);
+    text_fit(c, T_SMALL, x, y, w, sub, T->mut, false);
+    y += gfx_line_h(T_SMALL) + S(20);
+    float bh = modal_buttons_h(rect(0, 0, mw, 0), labels, 1);
+    Rect view = rect(x - S(8), y, w + S(16), r.y + r.h - bh - y);
+    scroll_begin(c, &sc_del, view);
+    float rh = S(118), gap = S(10);
+    for (int v = 0; v < E.ndels; v++)
+    {
+        float ry = y + v * (rh + gap) - sc_del.off;
+        if (ry + rh < view.y - rh || ry > view.y + view.h + rh) { continue; }
+        DelRec *d = &E.dels[E.ndels - 1 - v];
+        Rect rr = rect(x, ry, w, rh);
+        card(c, rr, D(g_rm.radius_row + 2), false);
+        const char *nm = strrchr(d->path, '/');
+        nm = nm ? nm + 1 : d->path;
+        char a[32], when[48], where[MAXP], parent[MAXP], line[MAXP + 100];
+        fmt_size(a, sizeof a, (double)d->bytes);
+        when_text(when, sizeof when, d->when);
+        snprintf(parent, sizeof parent, "%s", d->path);
+        char *sl = strrchr(parent, '/'); if (sl) { *sl = 0; }
+        pretty_path(where, sizeof where, parent);
+        icon(c, IC_TRASH, rr.x + S(48), rr.y + rh / 2, S(44), d->ok ? T->mut : T->warn);
+        float aw = gfx_text_w(T_STRONG, a);
+        text(c, T_STRONG, rr.x + rr.w - S(28) - aw, rr.y + S(18), a, T->fg);
+        text_fit(c, T_BODY, rr.x + S(96), rr.y + S(16), rr.w - S(96) - aw - S(56), nm, T->fg, true);
+        snprintf(line, sizeof line, "%s  ·  %d file%s  ·  %s%s", when, d->files, d->files == 1 ? "" : "s", where, d->ok ? "" : "  ·  partly deleted");
+        text_fit(c, T_SMALL, rr.x + S(96), rr.y + S(16) + gfx_line_h(T_BODY) + S(6), rr.w - S(124), line, d->ok ? T->mut : T->warn, true);
+    }
+    scroll_end(c, &sc_del, E.ndels * (rh + gap));
+    int kinds[1] = { B_NORMAL };
+    int k = modal_buttons(c, r, "delm", labels, kinds, NULL, 1);
+    if (k == 0 || U.back) { U.back = false; close_modal(); }
+}
+
 /* ------------------------------------------------------------------ access page */
 static void page_access(Canvas *c, Rect cr)
 {
@@ -1951,7 +2372,7 @@ void ui_pointer(UiState *ui, int action, float x, float y)
     {
         U.down = true; U.dragging = false; U.px = U.sx = x; U.py = U.sy = y; U.drag_sc = NULL;
         U.focus_visible = false; U.nmove = 0;
-        sc_dl.vel = sc_lib.vel = sc_dir.vel = sc_log.vel = sc_set.vel = sc_pick.vel = sc_sys.vel = sc_prev.vel = sc_undo.vel = 0;
+        sc_dl.vel = sc_lib.vel = sc_dir.vel = sc_log.vel = sc_set.vel = sc_pick.vel = sc_sys.vel = sc_prev.vel = sc_undo.vel = sc_br.vel = sc_del.vel = 0;
         return;
     }
     if (!U.down) { return; }
@@ -2001,12 +2422,12 @@ static bool ui_key_locked(int key)
         return true;
     case K_A: if (!U.focus_visible) { U.focus_visible = true; U.nav = -1; } else { U.activate = true; } return true;
     case K_B: case K_BACK:
-        if (g_crash_report || U.modal != M_NONE || (U.page == 1 && U.in_folder)) { U.back = true; return true; }
+        if (g_crash_report || U.modal != M_NONE || (U.page == PG_LIB && U.in_folder) || (U.page == PG_STORE && U.br_open)) { U.back = true; return true; }
         if (key == K_BACK) { return false; }
         if (U.page != 0) { go_page(0); }
         return true;
-    case K_L1: if (U.modal == M_NONE) { go_page(U.page - 1); } return true;
-    case K_R1: if (U.modal == M_NONE) { go_page(U.page + 1); } return true;
+    case K_L1: if (U.modal == M_NONE) { go_page(k_order[(tab_of(U.page) + NPAGES - 1) % NPAGES]); } return true;
+    case K_R1: if (U.modal == M_NONE) { go_page(k_order[(tab_of(U.page) + 1) % NPAGES]); } return true;
     case K_Y: if (U.modal == M_NONE && U.page == 0 && !E.prog.busy) { sort_now(); } return true;
     case K_SELECT: if (U.screens >= 2) { U.action = SA_MOVE; U.modal = M_NONE; } return true;
     }
@@ -2095,6 +2516,14 @@ void ui_debug_open(UiState *ui, int what, int arg)
     if (what == 5) { U.modal = M_SCREENS; }
     if (what == 6) { U.modal = M_PREVIEW; sc_prev.off = 0; }
     if (what == 7) { U.modal = M_UNDO; sc_undo.off = 0; }
+    if (what == 8) { U.page = PG_STORE; U.br_open = true; snprintf(U.br_path, sizeof U.br_path, "%s", E.br_path); U.br_sort = arg; sc_br.off = 0; }
+    if (what == 9 && arg < E.nbr)
+    {
+        BrEntry *d = &E.br[arg];
+        U.modal = M_BR_CONFIRM; snprintf(U.m_path, sizeof U.m_path, "%s/%s", E.br_path, d->name); snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
+        U.m_dir = d->dir; U.m_size = d->bytes; U.m_files = d->files; U.m_sized = d->sized; U.m_games = E.br_games;
+    }
+    if (what == 10) { U.modal = M_DELETED; sc_del.off = 0; }
     if (what == 4) { U.page = 1; U.in_folder = true; snprintf(U.folder, sizeof U.folder, "%s", E.dir_folder); }
 }
 
@@ -2121,7 +2550,7 @@ bool ui_frame(UiState *ui, Canvas *c)
     U.again = false;
     U.nfoc = 0;
     scroll_anim(&sc_dl, dt); scroll_anim(&sc_lib, dt); scroll_anim(&sc_dir, dt); scroll_anim(&sc_log, dt);
-    scroll_anim(&sc_set, dt); scroll_anim(&sc_pick, dt); scroll_anim(&sc_sys, dt); scroll_anim(&sc_prev, dt); scroll_anim(&sc_undo, dt);
+    scroll_anim(&sc_set, dt); scroll_anim(&sc_pick, dt); scroll_anim(&sc_sys, dt); scroll_anim(&sc_prev, dt); scroll_anim(&sc_undo, dt); scroll_anim(&sc_br, dt); scroll_anim(&sc_del, dt);
 
     /* the kit's layout on both screens: a header (title, status, Screens, tabs), then one card */
     float M = D(16), th = S(116);
@@ -2145,6 +2574,7 @@ bool ui_frame(UiState *ui, Canvas *c)
         case 0: page_sort(c, content); break;
         case 1: page_library(c, content); break;
         case 2: page_activity(c, content); break;
+        case PG_STORE: page_storage(c, content); break;
         default: page_settings(c, content); break;
         }
     }
@@ -2163,6 +2593,9 @@ bool ui_frame(UiState *ui, Canvas *c)
         case M_SCREENS: modal_screens(c); break;
         case M_PREVIEW: modal_preview(c); break;
         case M_UNDO: modal_undo(c); break;
+        case M_BR_ENTRY: modal_br_entry(c); break;
+        case M_BR_CONFIRM: modal_br_confirm(c); break;
+        case M_DELETED: modal_deleted(c); break;
         case M_PICK_SYS_DL:
             s = pick_system(c, "psd", "File it under…", U.m_name, U.m_dext);
             if (s == -4) { U.modal = M_DL_ITEM; U.again = true; }

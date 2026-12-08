@@ -18,5 +18,5 @@ int ui_take_action(UiState *s);           /* SA_*: a screen action the user pick
 void ui_pointer(UiState *s, int action, float x, float y);
 bool ui_key(UiState *s, int key);         /* false: not used (BACK then goes to the system) */
 bool ui_frame(UiState *s, Canvas *c);     /* draws; returns true while it wants another frame soon */
-void ui_open_page(UiState *s, int page);  /* for the screenshot tool */
+void ui_open_page(UiState *s, int page);  /* for the screenshot tool: 0 Sort, 1 Library, 2 Activity, 3 Settings, 4 Storage */
 void ui_debug_open(UiState *s, int what, int arg);   /* for the screenshot tool */

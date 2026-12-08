@@ -478,6 +478,7 @@ static void probe_storage(void)
     if (sd_ok && statvfs(root, &v) == 0) { fs = free_space(sd); ts = (long long)v.f_blocks * (long long)v.f_frsize; }
     pthread_mutex_lock(&E.mu);
     E.sd_ok = sd_ok; E.int_ok = fi >= 0;
+    scpy(E.sd_root, sd_ok ? root : "", sizeof E.sd_root);
     E.free_b[0] = fi; E.total_b[0] = ti; E.free_b[1] = fs; E.total_b[1] = ts;
     bump();
     pthread_mutex_unlock(&E.mu);
@@ -2248,6 +2249,231 @@ static void fix_folder(const char *folder)
     scan_library();
 }
 
+static void szc_forget(const char *p);
+static int g_qh, g_qn;   /* the job queue (worker section) */
+
+/* ------------------------------------------------------------------ deleting (Library and Storage page)
+   Every deletion is logged to Activity (and sort-log.txt) with its size and where it was, and kept in
+   data_dir/deleted.txt so the Activity page can list what was deleted, across restarts. */
+static void dels_path(char *p, size_t n) { pjoin(p, n, E.data_dir, "deleted.txt"); }
+
+static void dels_push_locked(const DelRec *r)
+{
+    if (!E.dels) { E.dels = calloc(DEL_MAX, sizeof(DelRec)); if (!E.dels) { return; } }
+    if (E.ndels == DEL_MAX) { memmove(E.dels, E.dels + 1, sizeof(DelRec) * (DEL_MAX - 1)); E.ndels--; }
+    E.dels[E.ndels++] = *r;
+}
+
+static void dels_load(void)
+{
+    char p[MAXP];
+    dels_path(p, sizeof p);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { return; }
+    long long size = fsize(p);
+    if (size <= 0 || size > (8 << 20)) { close(fd); return; }
+    char *buf = malloc((size_t)size + 1);
+    ssize_t got = buf ? read(fd, buf, (size_t)size) : -1;
+    close(fd);
+    if (got < 0) { free(buf); return; }
+    buf[got] = 0;
+    int lines = 0;
+    pthread_mutex_lock(&E.mu);
+    for (char *line = buf; line && *line;)
+    {
+        char *nl = strchr(line, '\n');
+        if (nl) { *nl = 0; }
+        char *f[5];
+        if (tabs(line, f, 5) == 5)
+        {
+            DelRec r;
+            memset(&r, 0, sizeof r);
+            r.when = strtol(f[0], NULL, 10); r.bytes = strtoll(f[1], NULL, 10); r.files = (int)strtol(f[2], NULL, 10);
+            r.ok = f[3][0] == '1';
+            scpy(r.path, f[4], sizeof r.path);
+            dels_push_locked(&r);
+            lines++;
+        }
+        line = nl ? nl + 1 : NULL;
+    }
+    pthread_mutex_unlock(&E.mu);
+    free(buf);
+    /* keep the file short: only what the list can show */
+    if (lines > DEL_MAX * 2)
+    {
+        char tmp[MAXP + 8];
+        snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        int o = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        bool ok = o >= 0;
+        pthread_mutex_lock(&E.mu);
+        for (int i = 0; ok && i < E.ndels; i++)
+        {
+            char l[MAXP + 100];
+            int k = snprintf(l, sizeof l, "%ld\t%lld\t%d\t%d\t%s\n", E.dels[i].when, E.dels[i].bytes, E.dels[i].files, E.dels[i].ok ? 1 : 0, E.dels[i].path);
+            ok = write(o, l, (size_t)k) == k;
+        }
+        pthread_mutex_unlock(&E.mu);
+        if (o >= 0) { close(o); }
+        if (ok) { rename(tmp, p); } else { unlink(tmp); }
+    }
+}
+
+static void dels_add(const char *path, long long bytes, int files, bool ok)
+{
+    DelRec r;
+    memset(&r, 0, sizeof r);
+    r.when = (long)time(NULL); r.bytes = bytes; r.files = files; r.ok = ok;
+    scpy(r.path, path, sizeof r.path);
+    pthread_mutex_lock(&E.mu);
+    dels_push_locked(&r);
+    bump();
+    pthread_mutex_unlock(&E.mu);
+    if (!jok(path)) { return; }
+    char p[MAXP], l[MAXP + 100];
+    dels_path(p, sizeof p);
+    int k = snprintf(l, sizeof l, "%ld\t%lld\t%d\t%d\t%s\n", r.when, bytes, files, ok ? 1 : 0, path);
+    int fd = open(p, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0) { if (write(fd, l, (size_t)k) < 0) { } close(fd); }
+}
+
+const char *storage_root(int st)
+{
+    if (st == ST_INT) { return STORAGE_ROOT "/emulated/0"; }
+    return E.sd_root;
+}
+
+/* the root (internal or SD card) that path is in or is; NULL when it's in neither */
+static const char *root_of(const char *path, const char *sd_root)
+{
+    const char *in = STORAGE_ROOT "/emulated/0";
+    size_t k = strlen(in);
+    if (!strncmp(path, in, k) && (path[k] == 0 || path[k] == '/')) { return in; }
+    k = strlen(sd_root);
+    if (k && !strncmp(path, sd_root, k) && (path[k] == 0 || path[k] == '/')) { return sd_root; }
+    return NULL;
+}
+
+/* no "." or ".." parts, no empty parts, no trailing slash */
+static bool clean_path(const char *p)
+{
+    if (p[0] != '/' || strchr(p, '\n') || strchr(p, '\t')) { return false; }
+    for (const char *s = p; *s;)
+    {
+        if (*s != '/') { return false; }
+        const char *e = strchr(s + 1, '/');
+        size_t n = e ? (size_t)(e - s - 1) : strlen(s + 1);
+        if (n == 0 || (n == 1 && s[1] == '.') || (n == 2 && s[1] == '.' && s[2] == '.')) { return false; }
+        s += n + 1;
+    }
+    return true;
+}
+
+/* path is the folder f, or a folder that holds it */
+static bool holds(const char *path, const char *f)
+{
+    size_t k = strlen(path);
+    return f[0] && !strncasecmp(path, f, k) && (f[k] == 0 || f[k] == '/');
+}
+
+/* every folder from the storage's top down to the one that holds path is a real folder, not a link
+   (a link could lead anywhere, even outside the storage) */
+static bool no_links_above(const char *path, const char *root)
+{
+    char b[MAXP];
+    scpy(b, path, sizeof b);
+    size_t k = strlen(root);
+    for (char *p = b + k; (p = strchr(p + 1, '/'));)
+    {
+        *p = 0;
+        struct stat st;
+        bool ok = lstat(b, &st) == 0 && S_ISDIR(st.st_mode);
+        *p = '/';
+        if (!ok) { return false; }
+    }
+    return true;
+}
+
+bool deletable_path(const char *path, char *why, size_t n)
+{
+    const char *root = clean_path(path) ? root_of(path, E.sd_root) : NULL;
+    if (root && !no_links_above(path, root)) { root = NULL; }
+    if (!root) { scpy(why, "It isn't on internal storage or the SD card.", n); return false; }
+    const char *rel = path + strlen(root);
+    if (!rel[0]) { scpy(why, "The top folder of a storage can't be deleted.", n); return false; }
+    rel++;
+    if (!strncasecmp(rel, "Android", 7) && (rel[7] == 0 || rel[7] == '/')) { scpy(why, "Android keeps apps' data in this folder.", n); return false; }
+    if (holds(path, E.cfg.downloads) || holds(path, E.cfg.int_roms) || holds(path, E.cfg.sd_roms))
+    {
+        scpy(why, "ROM Tools uses this folder (see Settings). You can delete what's inside it.", n);
+        return false;
+    }
+    struct stat st;
+    if (lstat(path, &st) != 0) { scpy(why, "It isn't there any more.", n); return false; }
+    if (why && n) { why[0] = 0; }
+    return true;
+}
+
+void pretty_path(char *out, size_t n, const char *path)
+{
+    const char *root = root_of(path, E.sd_root);
+    if (!root) { scpy(out, path, n); return; }
+    const char *rel = path + strlen(root);
+    char b[MAXP];
+    int k = snprintf(b, sizeof b, "%s", root == E.sd_root ? "SD card" : "Internal storage");
+    for (; *rel && k < (int)sizeof b - 4; rel++) { if (*rel == '/') { k += snprintf(b + k, sizeof b - (size_t)k, " / "); } else { b[k++] = *rel; b[k] = 0; } }
+    scpy(out, b, n);
+}
+
+void game_name(char *out, size_t n, const char *file)
+{
+    scpy(out, file, n);
+    char *dot = strrchr(out, '.');
+    if (dot && dot != out && strlen(dot) <= 6) { *dot = 0; }
+}
+
+/* deletes path (a file or a whole folder) with progress and Stop, logs it, and records it */
+static int do_delete(const char *p)
+{
+    const char *name = strrchr(p, '/');
+    name = name ? name + 1 : p;
+    char where[MAXP], parent[MAXP];
+    scpy(parent, p, sizeof parent);
+    char *sl = strrchr(parent, '/');
+    if (sl && sl != parent) { *sl = 0; }
+    pretty_path(where, sizeof where, parent);
+    struct stat st0;
+    bool dir = lstat(p, &st0) == 0 && S_ISDIR(st0.st_mode);
+    prog_begin("Deleting", 0, 0, true);
+    prog_detail("Counting files…");
+    long long bytes = 0; int files = 0;
+    tree_size(p, &bytes, &files);
+    int total = files < 1 ? 1 : files;
+    pthread_mutex_lock(&E.mu);
+    E.prog.indeterminate = false; E.prog.files_total = total; E.prog.files_done = 0; E.prog.t0 = now_s();
+    scpy(E.prog.detail, name, sizeof E.prog.detail);
+    bump();
+    pthread_mutex_unlock(&E.mu);
+    int done = 0;
+    g_del_tick = 0;
+    int r = remove_tree_counted(p, &done);
+    long long left = 0; int left_f = 0;
+    if (r) { tree_size(p, &left, &left_f); }
+    long long freed = bytes - left;
+    char sz[32];
+    fmt_size(sz, sizeof sz, (double)freed);
+    if (r == 0)
+    {
+        if (dir) { say(true, "Deleted folder %s (%s, %d file%s) from %s", name, sz, files, files == 1 ? "" : "s", where); }
+        else { say(true, "Deleted %s (%s) from %s", name, sz, where); }
+    }
+    else if (r == -2) { say(true, "Stopped deleting %s in %s: %d of %d files deleted (%s)", name, where, files - left_f, files, sz); }
+    else { say(true, "Could not delete everything in %s in %s: %d of %d files deleted (%s)", name, where, files - left_f, files, sz); }
+    if (files - left_f > 0 || r == 0) { dels_add(p, freed, files - left_f, r == 0); }
+    pthread_mutex_lock(&E.mu); E.lib_valid = false; pthread_mutex_unlock(&E.mu);
+    prog_end();
+    return r;
+}
+
 static void delete_entry(const char *folder, int st, const char *name)
 {
     Settings cfg; bool sd_ok;
@@ -2255,26 +2481,163 @@ static void delete_entry(const char *folder, int st, const char *name)
     char p[MAXP], d[MAXP];
     pjoin(d, sizeof d, storage_base(&cfg, st), folder);
     pjoin(p, sizeof p, d, name);
-    prog_begin("Deleting", 0, 0, true);
-    prog_detail("Counting files…");
-    long long bytes = 0; int files = 0;
-    tree_size(p, &bytes, &files);
-    if (files < 1) { files = 1; }
-    pthread_mutex_lock(&E.mu);
-    E.prog.indeterminate = false; E.prog.files_total = files; E.prog.files_done = 0; E.prog.t0 = now_s();
-    scpy(E.prog.detail, name, sizeof E.prog.detail);
-    bump();
-    pthread_mutex_unlock(&E.mu);
-    int done = 0;
-    g_del_tick = 0;
-    int r = remove_tree_counted(p, &done);
-    if (r == 0) { say(true, "Deleted %s / %s", folder, name); }
-    else if (r == -2) { say(true, "Stopped deleting %s (%d of %d files deleted)", name, done, files); }
-    else { say(true, "Could not delete everything in %s", name); }
-    pthread_mutex_lock(&E.mu); E.lib_valid = false; pthread_mutex_unlock(&E.mu);
-    prog_end();
+    do_delete(p);
+    szc_forget(p);
     probe_storage();
     list_folder(folder);
+}
+
+/* ------------------------------------------------------------------ Storage page */
+/* folder sizes measured this session, so going back up a level is instant. Forgotten when a sort,
+   move or undo changes files, for the folders around anything deleted, and on Refresh. */
+typedef struct { char *path; long long bytes; int files; } SizeMemo;
+#define SZC_N 4096
+static SizeMemo g_szc[SZC_N];
+static int g_szc_next;
+static void szc_clear(void) { for (int i = 0; i < SZC_N; i++) { free(g_szc[i].path); g_szc[i].path = NULL; } }
+static SizeMemo *szc_get(const char *p) { for (int i = 0; i < SZC_N; i++) { if (g_szc[i].path && !strcmp(g_szc[i].path, p)) { return &g_szc[i]; } } return NULL; }
+static void szc_put(const char *p, long long b, int f)
+{
+    SizeMemo *m = szc_get(p);
+    if (!m) { m = &g_szc[g_szc_next]; g_szc_next = (g_szc_next + 1) % SZC_N; free(m->path); m->path = strdup(p); }
+    m->bytes = b; m->files = f;
+}
+/* forgets p, every folder that holds it and everything inside it */
+static void szc_forget(const char *p)
+{
+    for (int i = 0; i < SZC_N; i++)
+    {
+        char *q = g_szc[i].path;
+        if (!q) { continue; }
+        size_t a = strlen(q), b = strlen(p);
+        bool above = a <= b && !strncmp(p, q, a) && (p[a] == '/' || p[a] == 0);
+        bool below = b < a && !strncmp(q, p, b) && q[b] == '/';
+        if (above || below) { free(q); g_szc[i].path = NULL; }
+    }
+}
+
+/* tree_size that gives up when the user moves on (another job queued, or Stop) */
+static bool br_moved_on(void)
+{
+    pthread_mutex_lock(&E.mu);
+    bool r = E.stop || g_qn > 0;
+    pthread_mutex_unlock(&E.mu);
+    return r;
+}
+static bool tree_size_q(const char *p, long long *bytes, int *files, int *tick)
+{
+    struct stat st;
+    if (lstat(p, &st) != 0) { return true; }
+    if (!S_ISDIR(st.st_mode)) { *bytes += st.st_size; (*files)++; return true; }
+    if (++*tick % 256 == 0 && br_moved_on()) { return false; }
+    DIR *d = opendir(p);
+    if (!d) { return true; }
+    struct dirent *e;
+    char c[MAXP];
+    bool ok = true;
+    while (ok && (e = readdir(d)))
+    {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
+        pjoin(c, sizeof c, p, e->d_name);
+        ok = tree_size_q(c, bytes, files, tick);
+    }
+    closedir(d);
+    return ok;
+}
+
+static int cmp_br(const void *a, const void *b)
+{
+    const BrEntry *x = a, *y = b;
+    if (x->dir != y->dir) { return x->dir ? -1 : 1; }
+    return strcasecmp(x->name, y->name);
+}
+
+static void browse(const char *path)
+{
+    Settings cfg; bool sd_ok;
+    snapshot(&cfg, &sd_ok);
+    pthread_mutex_lock(&E.mu);
+    char sdr[MAXP];
+    scpy(sdr, E.sd_root, sizeof sdr);
+    pthread_mutex_unlock(&E.mu);
+    BrEntry *l = NULL;
+    int n = 0, cap = 0;
+    /* only folders on internal storage or the SD card are listed */
+    const char *in_root = clean_path(path) ? root_of(path, sdr) : NULL;
+    struct stat self;
+    /* the folder itself and every folder above it must be real folders, not links */
+    DIR *d = in_root && no_links_above(path, in_root) && lstat(path, &self) == 0 && S_ISDIR(self.st_mode) ? opendir(path) : NULL;
+    /* a system folder of Roms: its files are games */
+    char parent[MAXP];
+    scpy(parent, path, sizeof parent);
+    char *sl = strrchr(parent, '/');
+    const char *base = sl ? sl + 1 : path;
+    if (sl) { *sl = 0; }
+    bool games = sys_by_folder(base) >= 0 && (!strcasecmp(parent, cfg.int_roms) || (cfg.sd_roms[0] && !strcasecmp(parent, cfg.sd_roms)));
+    bool roms = !strcasecmp(path, cfg.int_roms) || (cfg.sd_roms[0] && !strcasecmp(path, cfg.sd_roms));
+    if (d)
+    {
+        struct dirent *e;
+        char p[MAXP];
+        while ((e = readdir(d)))
+        {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
+            pjoin(p, sizeof p, path, e->d_name);
+            struct stat s;
+            if (lstat(p, &s) != 0 || !(S_ISDIR(s.st_mode) || S_ISREG(s.st_mode))) { continue; }   /* links are left out */
+            if (n == cap) { cap = cap ? cap * 2 : 64; BrEntry *nl = realloc(l, sizeof(BrEntry) * (size_t)cap); if (!nl) { break; } l = nl; }
+            BrEntry *be = &l[n++];
+            memset(be, 0, sizeof *be);
+            scpy(be->name, e->d_name, sizeof be->name);
+            be->dir = S_ISDIR(s.st_mode);
+            be->sys = roms && be->dir ? sys_by_folder(e->d_name) : -1;
+            if (!be->dir) { be->bytes = s.st_size; be->files = 1; be->sized = true; }
+            else { SizeMemo *m = szc_get(p); if (m) { be->bytes = m->bytes; be->files = m->files; be->sized = true; } }
+        }
+        closedir(d);
+    }
+    if (n > 1) { qsort(l, (size_t)n, sizeof(BrEntry), cmp_br); }
+    bool pending = false;
+    for (int i = 0; i < n; i++) { if (!l[i].sized) { pending = true; } }
+    pthread_mutex_lock(&E.mu);
+    free(E.br);
+    E.br = l; E.nbr = n; E.br_valid = true; E.br_sizing = pending; E.br_games = games;
+    scpy(E.br_path, path, sizeof E.br_path);
+    bump();
+    pthread_mutex_unlock(&E.mu);
+    /* then each folder's size, one at a time, until the user moves on */
+    for (int i = 0; i < n && pending; i++)
+    {
+        if (l[i].sized) { continue; }
+        char p[MAXP];
+        pjoin(p, sizeof p, path, l[i].name);
+        long long b = 0; int f = 0, tick = 0;
+        if (!tree_size_q(p, &b, &f, &tick)) { break; }
+        szc_put(p, b, f);
+        pthread_mutex_lock(&E.mu);
+        if (E.br == l) { l[i].bytes = b; l[i].files = f; l[i].sized = true; bump(); }
+        pthread_mutex_unlock(&E.mu);
+    }
+    pthread_mutex_lock(&E.mu);
+    if (E.br == l) { E.br_sizing = false; bump(); }
+    pthread_mutex_unlock(&E.mu);
+}
+
+static void delete_path(const char *path)
+{
+    char why[200], parent[MAXP];
+    pthread_mutex_lock(&E.mu);
+    bool ok = deletable_path(path, why, sizeof why);
+    pthread_mutex_unlock(&E.mu);
+    const char *name = strrchr(path, '/');
+    if (!ok) { say(true, "Didn't delete %s: %s", name ? name + 1 : path, why); return; }
+    do_delete(path);
+    szc_forget(path);
+    scpy(parent, path, sizeof parent);
+    char *sl = strrchr(parent, '/');
+    if (sl && sl != parent) { *sl = 0; }
+    probe_storage();
+    browse(parent);
 }
 
 /* ------------------------------------------------------------------ files put back by Undo
@@ -2641,12 +3004,10 @@ static void journal_recover(void)
 }
 
 /* ------------------------------------------------------------------ worker */
-enum { J_REFRESH = 1, J_SORT_ALL, J_SORT_ONE, J_LIB, J_LIST, J_MOVE, J_DELETE, J_FIX, J_UNDO };
-typedef struct { int type, a, b; char s1[256], s2[256], s3[128]; } Job;
+enum { J_REFRESH = 1, J_SORT_ALL, J_SORT_ONE, J_LIB, J_LIST, J_MOVE, J_DELETE, J_FIX, J_UNDO, J_BROWSE, J_DELPATH };
+typedef struct { int type, a, b; char s1[MAXP], s2[256], s3[128]; } Job;
 #define QN 32
 static Job g_q[QN];
-static int g_qh, g_qn;
-
 static void push(int type, const char *s1, const char *s2, const char *s3, int a, int b)
 {
     for (int i = 0; i < g_qn; i++)
@@ -2672,6 +3033,15 @@ void engine_move_entry(const char *f, int st, const char *name, const char *tf, 
 void engine_delete_entry(const char *f, int st, const char *name) { push(J_DELETE, f, name, 0, st, 0); }
 void engine_fix_folder(const char *f) { push(J_FIX, f, 0, 0, 0, 0); }
 void engine_undo_last(void) { push(J_UNDO, 0, 0, 0, 0, 0); }
+void engine_browse(const char *path, bool fresh)
+{
+    /* a newer folder replaces one that is still waiting */
+    for (int i = 0; i < g_qn; i++) { Job *j = &g_q[(g_qh + i) % QN]; if (j->type == J_BROWSE) { scpy(j->s1, path, sizeof j->s1); j->a |= fresh; scpy(E.br_path, path, sizeof E.br_path); E.br_valid = false; return; } }
+    scpy(E.br_path, path, sizeof E.br_path);
+    E.br_valid = false;
+    push(J_BROWSE, path, 0, 0, fresh, 0);
+}
+void engine_delete_path(const char *path) { push(J_DELPATH, path, 0, 0, 0, 0); }
 void engine_stop(void) { E.stop = 1; g_qn = 0; }
 
 static void *worker(void *arg)
@@ -2710,7 +3080,7 @@ static void *worker(void *arg)
                 last_auto = t;
                 if (t - last_probe > 20) { probe_storage(); last_probe = t; }
                 E.stop = 0;
-                if (sort_pass(true, NULL, -2) > 0) { undo_scan(); }
+                if (sort_pass(true, NULL, -2) > 0) { undo_scan(); szc_clear(); }
                 int n = 0;
                 free(scan_downloads(&n, false, true));
             }
@@ -2729,7 +3099,11 @@ static void *worker(void *arg)
         case J_MOVE: move_entry(j.s1, j.a, j.s2, j.s3, j.b); probe_storage(); break;
         case J_DELETE: delete_entry(j.s1, j.a, j.s2); break;
         case J_FIX: fix_folder(j.s1); break;
+        case J_BROWSE: g_job_area = PA_STORE; if (j.a) { szc_clear(); } probe_storage(); browse(j.s1); break;
+        case J_DELPATH: g_job_area = PA_STORE; delete_path(j.s1); break;
         }
+        /* sorting, moving and undo change folder sizes the Storage page remembers */
+        if (j.type == J_SORT_ALL || j.type == J_SORT_ONE || j.type == J_UNDO || j.type == J_MOVE || j.type == J_FIX) { szc_clear(); }
         g_job_area = PA_SORT;   /* background auto-sorting belongs to the Sort page */
     }
     return NULL;
@@ -2743,6 +3117,7 @@ void engine_start(const char *data_dir)
     scpy(E.data_dir, data_dir, sizeof E.data_dir);
     load_settings();
     lc_load();
+    dels_load();
     pthread_mutex_lock(&E.mu);
     engine_log("ROM Tools %s started", APP_VERSION);
     push(J_REFRESH, 0, 0, 0, 0, 0);
