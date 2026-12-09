@@ -10,14 +10,16 @@
 
 ## What's new
 
-**1.8.1: Storage fixes.** ™ and other symbols in game names show properly, **Updates** and Switch title-ID folders no longer show up as games, and "1 files" is now "1 file".
+**1.9.0: one Library for everything.** Storage and Library are now one **Library** tab. The top shows how full internal storage and the SD card are (tap one to look through its folders), and below it every system with its games, size and storage. Open a system and its games appear as box art from both storages, biggest first or A to Z. Tap a game to move it or file it under another system, or tap its trash button to delete it. Updates, DLC and mods folders sit after the games.
 
-**1.8.0: Storage, box art, and deleting files.** A new **Storage** tab shows how full internal storage and the SD card are. Open either one to see every folder inside and how big it is. Open a console's folder and every game is listed by name with its file size and its box art from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Anything you don't need can be deleted from there, after a clear confirmation, and every deletion is listed on the Activity page.
+**1.8.1: fixes.** ™ and other symbols in game names show properly, **Updates** and Switch title-ID folders no longer show up as games, and "1 files" is now "1 file".
+
+**1.8.0: Storage, box art, and deleting files.** A new Storage tab (now part of the Library) showed how full internal storage and the SD card are. Open either one to see every folder inside and how big it is. Open a console's folder and every game is listed by name with its file size and its box art from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Anything you don't need can be deleted from there, after a clear confirmation, and every deletion is listed on the Activity page.
 
 | | |
 |---|---|
-| ![Storage overview](docs/screenshots/11-storage.png) | ![Box art in a console folder](docs/screenshots/12-box-art.png) |
-| **Storage.** Used, free and total for internal storage and the SD card, with shortcuts to your games and Downloads. | **Games with box art.** Every game in a console folder by name, with its cover and file size. |
+| ![The Library](docs/screenshots/11-library.png) | ![A system's games with box art](docs/screenshots/12-box-art.png) |
+| **Library.** Used and free space on internal storage and the SD card, then every system with its games and size. | **A system's games.** Every game by name, with its cover and file size, from both storages. |
 | ![Folder sizes](docs/screenshots/13-folder-sizes.png) | ![Delete confirmation](docs/screenshots/14-delete.png) |
 | **Folder sizes.** Every folder and file inside, biggest first, with how much of the space each one takes. | **Delete.** A confirmation with the name, size and where it is. Deleted files can't be brought back, and it says so. |
 | ![Deletion history](docs/screenshots/15-activity-deleted.png) | ![Box art on the bottom screen](docs/screenshots/16-box-art-bottom-screen.png) |
@@ -48,13 +50,13 @@ Every version's changes are in the **[changelog](CHANGELOG.md)**, and each one i
 
 **Built-in unpacking for .7z and .rar.** You don't need a separate unzip app. ROM Tools unpacks 7-Zip archives and both RAR formats (RAR5 and the older RAR 2.9–4.x), including multi-part sets like `.part1.rar`, `.rar` + `.r00`, and `.7z.001`. Multi-part sets wait until every part has finished downloading. Every unpacked file's checksum is verified, and if anything is wrong, nothing is moved or deleted.
 
-**Internal storage or SD card, automatically.** Following the same rule as the PC version of ROM Tools, Switch games stay on fast internal storage and every other system goes to the SD card. The Library tab lists every system that has ROMs (empty folders stay hidden until something lands in them), flags any system that's on the wrong storage, and fixes it with one tap. You can also open a system folder to move or delete what's inside, with a file count and a Stop button for big deletes.
+**Internal storage or SD card, automatically.** Following the same rule as the PC version of ROM Tools, Switch games stay on fast internal storage and every other system goes to the SD card. The Library tab lists every system that has ROMs (empty folders stay hidden until something lands in them), flags any system that's on the wrong storage, and fixes it with one tap. Open a system to see its games, then move a game to the other storage, file it under another system or delete it, with a Stop button for big deletes.
 
 **Made for two screens.** On the big top screen (1920×1080) you get a sidebar layout, and on the small bottom screen (1240×1080) you get tabs. Move the app between screens with the Screens menu or the **Select** button, or open it on both, with a different page on each, like watching a big unpack on top while browsing your library below.
 
-**See what's using the space.** The Storage tab shows the used, free and total space of internal storage and the SD card. Tap one to open it: every folder and file inside is listed with its size (biggest first, or A to Z), and folder sizes fill in as they're measured. Keep opening folders to see what's in them.
+**See what's using the space.** The top of the Library shows the used, free and total space of internal storage and the SD card. Tap one to open it: every folder and file inside is listed with its size (biggest first, or A to Z), and folder sizes fill in as they're measured. Keep opening folders to see what's in them.
 
-**Your games by name, with box art.** Open a console's folder in Storage and every game is listed by its name, with its file size and the cover from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Tap **Get box art** once and ROM Tools downloads LaunchBox's game list (about 100 MB, one time) and keeps a small index of it. Each cover is fetched the first time you see that game and saved as a small copy (about 15 KB). A game with no match shows its console's name instead. Box art can be turned off, refreshed or cleared in Settings > Game art.
+**Your games by name, with box art.** Open a system in the Library and every game is listed by its name (from both storages), with its file size and the cover from the [LaunchBox Games Database](https://gamesdb.launchbox-app.com). Tap **Get box art** once and ROM Tools downloads LaunchBox's game list (about 100 MB, one time) and keeps a small index of it. Each cover is fetched the first time you see that game and saved as a small copy (about 15 KB). A game with no match shows its console's name instead. Box art can be turned off, refreshed or cleared in Settings > Game art.
 
 **Delete what you don't need, safely.** Every file and folder you're allowed to delete has a trash button. You always get a confirmation with its name, size, number of files and where it is. Deleting never touches the storage itself, the `Android` folder, your Download or ROM folders, anything reached through a link, or anything outside internal storage and the SD card. Every deletion (name, size, where, when) is logged on the Activity page, with the total space freed, and in `Roms/sort-log.txt`.
 
@@ -85,7 +87,7 @@ Shown in both styles: Glass and Clean.
 | ![Internal storage](docs/screenshots/18-internal-storage.png) | ![Game art setting](docs/screenshots/17-game-art-setting.png) |
 | **Internal storage.** What's on internal storage, biggest first. The ROM and Android folders can't be deleted, so they have no trash button. | **Game art.** Turn box art on or off, download LaunchBox's game list again, or delete the saved covers. |
 | ![Sorting with an unpack in progress](docs/screenshots/01-sort-unpacking.png) | ![Library on the bottom screen](docs/screenshots/02-library-bottom-screen.png) |
-| **Sort.** Everything in your Download folder, with where each file will go. A multi-part RAR is unpacking here, with speed and time left, and an incomplete set is waiting for its missing parts. | **Library (bottom screen).** Every system with ROMs on both storages, with file counts and sizes. Game Boy Advance is flagged as partly on the wrong storage, with a Fix button. |
+| **Sort.** Everything in your Download folder, with where each file will go. A multi-part RAR is unpacking here, with speed and time left, and an incomplete set is waiting for its missing parts. | **Library (bottom screen).** Both storages at the top, then every system with ROMs, with file counts and sizes. Game Boy Advance is flagged as partly on the wrong storage, with a Fix button. |
 | ![Activity log](docs/screenshots/03-activity.png) | ![Unpack dialog](docs/screenshots/04-unpack-dialog.png) |
 | **Activity.** A running log of every file sorted, unpacked or moved. It's also saved to `Roms/sort-log.txt`. | **Unpack dialog.** Tap any download to see what's inside, where it will go and how big it is unpacked. Unpack it now, or file it under a different system. |
 | ![Screens menu](docs/screenshots/05-screens-menu.png) | ![Settings](docs/screenshots/06-settings.png) |
@@ -102,7 +104,7 @@ Shown in both styles: Glass and Clean.
 
 **Manually:** download the `.apk` from the [latest release](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases/latest) and open it on your Thor. Each version installs over the last one and keeps your settings.
 
-**First launch:** ROM Tools asks for access to manage all files. Tap **Open settings**, switch on **Allow access to manage all files**, then go back to the app. It needs this to move files between your Download folder, internal storage and the SD card, and to measure and delete folders on the Storage tab.
+**First launch:** ROM Tools asks for access to manage all files. Tap **Open settings**, switch on **Allow access to manage all files**, then go back to the app. It needs this to move files between your Download folder, internal storage and the SD card, and to measure and delete folders in the Library.
 
 **Internet access** is used only to download box art from LaunchBox. Nothing is uploaded, and with box art off the app doesn't go online.
 
@@ -148,7 +150,7 @@ ROM Tools is written in C as a native Android app (one native library, no Java).
 - the RAR and 7z unpackers against real archives made by rar 7 and 7-Zip, and against `unrar` on WinRAR-made RAR 2.x/4 archives (`test/fixtures/`), plus the synthetic edge cases (`gen7z.py`, `genrar.py`)
 - the CHD reader against chdman's files (CD with several codecs, DVD, GD-ROM), byte for byte with the source disc
 - the whole app on a mock Thor (Download folder, internal storage, SD card): every real download recognized from its contents, sorting, the free-space check, the move journal and undo, crash recovery, the saved archive checks, and every screen rendered
-- the Storage tab: folder sizes, and that delete refuses the storage roots, the `Android`, Download and ROM folders, links and anything outside storage
+- the Library's folder browser and delete: folder sizes, and that delete refuses the storage roots, the `Android`, Download and ROM folders, links and anything outside storage
 - box art: reading a LaunchBox game list, matching names, and making and reusing the small saved covers (with a stand-in network).
 
 `test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` and `showcase18` (with `test/mkshowcase.py` and `test/mkshowcase18.py` data), rendered once in each style (`GLASS=1` for Glass) and put together by `test/mkpromo.py`.

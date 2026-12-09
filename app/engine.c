@@ -2520,9 +2520,16 @@ static void delete_entry(const char *folder, int st, const char *name)
     char p[MAXP], d[MAXP];
     pjoin(d, sizeof d, storage_base(&cfg, st), folder);
     pjoin(p, sizeof p, d, name);
+    /* the same rules as everywhere else: never a ROM or Download folder, a link, or outside storage */
+    char why[200];
+    pthread_mutex_lock(&E.mu);
+    bool ok = deletable_path(p, why, sizeof why);
+    pthread_mutex_unlock(&E.mu);
+    if (!ok) { say(true, "Didn't delete %s: %s", name, why); return; }
     do_delete(p);
     szc_forget(p);
     probe_storage();
+    pthread_mutex_lock(&E.mu); E.lib_valid = false; pthread_mutex_unlock(&E.mu);
     list_folder(folder);
 }
 

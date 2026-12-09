@@ -297,6 +297,24 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&E.mu);
         return 0;
     }
+    if (!strcmp(mode, "libdel"))
+    {
+        /* libdel <folder> <storage 0|1> <name>...: deletes as a system's page in the Library does */
+        pthread_mutex_lock(&E.mu); engine_refresh(); pthread_mutex_unlock(&E.mu);
+        usleep(200000); wait_idle();
+        for (int i = 5; i < argc; i++)
+        {
+            pthread_mutex_lock(&E.mu); engine_delete_entry(argv[3], atoi(argv[4]), argv[i]); pthread_mutex_unlock(&E.mu);
+            usleep(200000); wait_idle();
+        }
+        pthread_mutex_lock(&E.mu);
+        printf("LIBVALID\t%d\n", E.lib_valid);
+        for (int i = 0; i < E.ndir; i++) { printf("DIR\t%s\t%d\n", E.dir[i].name, E.dir[i].storage); }
+        for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
+        for (int i = 0; i < E.ndels; i++) { printf("DEL\t%s\t%lld\t%d\t%d\n", E.dels[i].path, E.dels[i].bytes, E.dels[i].files, E.dels[i].ok); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
     if (!strcmp(mode, "art"))
     {
         /* art <name>...: turns box art on (the game list comes from $ROMTOOLS_FAKE_NET), then asks for the
@@ -372,6 +390,26 @@ int main(int argc, char **argv)
             }
             else { pthread_mutex_lock(&E.mu); engine_refresh(); pthread_mutex_unlock(&E.mu); usleep(200000); wait_idle(); shot(v[k].w, 1080, "/dev/null"); }
             shot(v[k].w, 1080, v[k].out);
+        }
+        /* 1.9: the Library home (storages and systems) and a system's page, both storages, with box art */
+        {
+            const char *sysv[3] = { "gba", "switch", "snes" };
+            UiState *uis[3] = { top, top, bot };
+            const char *outs[3] = { "show_top_system_gba.ppm", "show_top_system_switch.ppm", "show_bottom_system_snes.ppm" };
+            pthread_mutex_lock(&E.mu); engine_scan_library(); pthread_mutex_unlock(&E.mu); usleep(200000); wait_idle();
+            cur = top; ui_open_page(cur, 1); shot(1920, 1080, "/dev/null"); usleep(100000); shot(1920, 1080, "show_top_library_home.ppm");
+            cur = bot; ui_open_page(cur, 1); shot(1240, 1080, "/dev/null"); usleep(100000); shot(1240, 1080, "show_bottom_library_home.ppm");
+            for (int k = 0; k < 3; k++)
+            {
+                cur = uis[k];
+                ui_open_page(cur, 1);
+                pthread_mutex_lock(&E.mu); engine_list_folder(sysv[k]); pthread_mutex_unlock(&E.mu);
+                usleep(200000); wait_idle();
+                pthread_mutex_lock(&E.mu); ui_debug_open(cur, 4, 0); pthread_mutex_unlock(&E.mu);
+                int w = cur == top ? 1920 : 1240;
+                for (int r = 0; r < 8; r++) { shot(w, 1080, "/dev/null"); usleep(120000); }
+                shot(w, 1080, outs[k]);
+            }
         }
         /* Delete on a game (top screen, Game Boy Advance) */
         cur = top;

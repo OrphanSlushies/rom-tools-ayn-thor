@@ -2,6 +2,20 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.9.0: one Library for everything
+
+![A system's box art on top, the Library below](docs/screenshots/hero-both-screens.png)
+
+- **Storage and Library are one tab now: Library.** The tabs are Sort, Library, Activity and Settings.
+- **The Library's top** shows internal storage and the SD card: used, free and total. Tap one to look through its folders, with the size of each, as on the old Storage tab. Back brings you to the Library.
+- **Below that, every system,** with its console tag, games, size and where it is. Fix still moves a system that's on the wrong storage.
+- **Open a system** and its games show as box art from both storages, A to Z or biggest first. Each tile shows the game's size, and says SD card or Internal when the system is on both.
+  - Tap a game to move it to the other storage, file it under another system, or delete it.
+  - The trash button on a tile deletes straight away, after the same clear confirmation as before.
+  - Updates, DLC, mods and game data folders come after the games. Tap one to see what's inside.
+- Deleting from a system's page now follows the same safety rules as the folder browser (never a ROM or Download folder, the Android folder, or anything outside your storage), and the Library's numbers update afterwards.
+- 2 new automated checks (171 in all).
+
 ## 1.8.1: Storage fixes
 
 - Fixed: ™ and some other symbols in game names (Kirby™ Star Allies) showed as `?`. Letters such as ł, ő, œ, š and ž now show too.

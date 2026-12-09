@@ -294,11 +294,13 @@ print("== Storage page: browsing, sizes and deleting")
 
 def hostp(mode, *paths):
     r = run(HOST, ROOT, mode, *paths, timeout=600)
-    out = {"CAN": {}, "BR": {}, "LOG": [], "DEL": [], "BRPATH": None, "rc": r.returncode, "raw": r.stdout + r.stderr}
+    out = {"CAN": {}, "BR": {}, "LOG": [], "DEL": [], "DIR": [], "BRPATH": None, "rc": r.returncode, "raw": r.stdout + r.stderr}
     for line in r.stdout.splitlines():
         f = line.split("\t")
         if f[0] == "CAN":
             out["CAN"][f[1]] = (f[2] == "1", f[3])
+        elif f[0] == "DIR":
+            out["DIR"].append(f[1])
         elif f[0] == "BR":
             out["BR"][f[1]] = {"dir": f[2] == "1", "sized": f[3] == "1", "bytes": int(f[4]), "files": int(f[5]), "sys": f[6], "game": f[7], "kind": int(f[8])}
         elif f[0] == "BRPATH":
@@ -370,6 +372,15 @@ check("...and written to sort-log.txt", "Deleted folder FF7" in open(os.path.joi
 s = hostp("browse", SD)
 check("the deletions are still listed after a restart", len(s["DEL"]) == 2, str(s["DEL"]))
 check("folder sizes are measured again after a delete", s["BR"].get("psx", {}).get("bytes") == 0 and s["BR"].get("gba", {}).get("bytes") == 300000, str(s["BR"]))
+
+os.symlink(away, os.path.join(SD, "gba", "linkout"))
+s = hostp("libdel", "gba", "1", "Pokemon Emerald (USA).gba", "linkout")
+check("Library: deleting a game from a system's page works, and is logged and kept for Activity",
+      not os.path.exists(os.path.join(SD, "gba", "Pokemon Emerald (USA).gba")) and "Pokemon Emerald (USA).gba" not in s["DIR"]
+      and any(l.startswith("Deleted Pokemon Emerald (USA).gba") for l in s["LOG"]) and len(s["DEL"]) >= 3, str(s["LOG"][-3:]) + str(s["DIR"]))
+check("...and deleting a link there never touches what it points to", os.path.exists(os.path.join(away, "keep.txt")), str(s["LOG"][-3:]))
+if os.path.islink(os.path.join(SD, "gba", "linkout")):
+    os.unlink(os.path.join(SD, "gba", "linkout"))
 
 print("== box art from the LaunchBox Games Database (a small stand-in for Metadata.zip)")
 NET = os.path.join(T, "fakenet")
