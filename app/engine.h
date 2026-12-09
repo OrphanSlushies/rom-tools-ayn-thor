@@ -4,7 +4,7 @@
 #include "plat.h"
 
 #define MAXP 1024
-#define APP_VERSION "1.9.1"
+#define APP_VERSION "1.9.2"
 
 typedef struct {
     char downloads[MAXP], int_roms[MAXP], sd_roms[MAXP];
@@ -30,7 +30,7 @@ extern const int g_nsystems;
 
 typedef struct { char name[256]; long long size, unpacked; int kind, sys, storage, nparts; bool failed, arc_ok; char note[300]; char dext[8];
                  long long need; bool nofit, held; } DlItem;   /* held: put back by Undo, so auto-sort leaves it */   /* need: bytes it takes up on its storage (0 when it only moves on the same one); nofit: more than is free */   /* dext: disc image type (iso, ciso...) for the system picker */
-typedef struct { char folder[128]; int sys; long long bytes[2]; int files[2]; bool present[2]; } LibSys;
+typedef struct { char folder[128]; int sys; long long bytes[2]; int files[2], games[2]; bool present[2]; } LibSys;   /* games: top-level files and game folders (not Updates, DLC...) */
 typedef struct { char name[256]; int storage; bool dir; long long bytes; int files; } DirEntry;
 /* Storage page: one folder of internal storage or the SD card. Folder sizes are filled in one by one
    after the list appears (sized false until then). sys: the console, when this is a system folder of Roms. */

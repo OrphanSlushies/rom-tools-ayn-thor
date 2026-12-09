@@ -307,7 +307,10 @@ int main(int argc, char **argv)
             pthread_mutex_lock(&E.mu); engine_delete_entry(argv[3], atoi(argv[4]), argv[i]); pthread_mutex_unlock(&E.mu);
             usleep(200000); wait_idle();
         }
+        pthread_mutex_lock(&E.mu); engine_scan_library(); pthread_mutex_unlock(&E.mu);
+        usleep(200000); wait_idle();
         pthread_mutex_lock(&E.mu);
+        for (int i = 0; i < E.nlib; i++) { printf("LIB\t%s\t%d\t%d\n", E.lib[i].folder, E.lib[i].games[0], E.lib[i].games[1]); }
         printf("LIBVALID\t%d\n", E.lib_valid);
         for (int i = 0; i < E.ndir; i++) { printf("DIR\t%s\t%d\n", E.dir[i].name, E.dir[i].storage); }
         for (int i = 0; i < E.log_count; i++) { printf("LOG\t%s\n", log_line(i) + 10); }
@@ -410,6 +413,15 @@ int main(int argc, char **argv)
                 for (int r = 0; r < 8; r++) { shot(w, 1080, "/dev/null"); usleep(120000); }
                 shot(w, 1080, outs[k]);
             }
+            /* the game menu on a system's page: Move on the left, Delete on the right */
+            cur = top; ui_open_page(cur, 1);
+            pthread_mutex_lock(&E.mu); engine_list_folder("gba"); pthread_mutex_unlock(&E.mu);
+            usleep(200000); wait_idle();
+            pthread_mutex_lock(&E.mu); ui_debug_open(cur, 4, 0); ui_debug_open(cur, 11, 1); pthread_mutex_unlock(&E.mu);
+            shot(1920, 1080, "/dev/null"); shot(1920, 1080, "show_top_game_menu.ppm");
+            cur = bot; ui_open_page(cur, 1);
+            pthread_mutex_lock(&E.mu); ui_debug_open(cur, 4, 0); ui_debug_open(cur, 11, 1); pthread_mutex_unlock(&E.mu);
+            shot(1240, 1080, "/dev/null"); shot(1240, 1080, "show_bottom_game_menu.ppm");
         }
         /* Delete on a game (top screen, Game Boy Advance) */
         cur = top;

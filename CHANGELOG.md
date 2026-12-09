@@ -2,6 +2,15 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.9.2: a tidier Library
+
+- **Game menu:** Move to SD card / internal and Another system now sit on the far left, with Delete on the far right, so one isn't tapped for the other. The menu shows the game's name and where it is (SD card / Roms / gba).
+- **One way to see a console's games:** opening a console's folder from the storage browser (Roms / gba) now opens that system's page, with both storages and Move. Back returns to the browser.
+- **Games, not files:** the Library and each system say "12 games" instead of counting every file, and the raw folder name is gone from the list.
+- **Clearer sort button:** "Sort: A to Z" or "Sort: Biggest first".
+- **Less clutter:** games without box art just show the console's tag, the storage cards say "419 GB of 477 GB used" (no more cut-off text on the bottom screen), and the Rescan button is gone because the Library reads itself afresh each time you open it.
+- 1 new automated check (172 in all).
+
 ## 1.9.1: smoother Glass panels
 
 - Fixed: in the Glass style, a dark band showed along the top inside every panel, card and dialog. It was the panel's own shadow showing through the see-through glass. Shadows now only fall outside the box, so the top edge is clean (the same kind of fix as the bottom edge got before).

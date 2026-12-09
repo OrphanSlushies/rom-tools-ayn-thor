@@ -299,6 +299,8 @@ def hostp(mode, *paths):
         f = line.split("\t")
         if f[0] == "CAN":
             out["CAN"][f[1]] = (f[2] == "1", f[3])
+        elif f[0] == "LIB":
+            out.setdefault("LIB", {})[f[1]] = (int(f[2]), int(f[3]))
         elif f[0] == "DIR":
             out["DIR"].append(f[1])
         elif f[0] == "BR":
@@ -379,6 +381,8 @@ check("Library: deleting a game from a system's page works, and is logged and ke
       not os.path.exists(os.path.join(SD, "gba", "Pokemon Emerald (USA).gba")) and "Pokemon Emerald (USA).gba" not in s["DIR"]
       and any(l.startswith("Deleted Pokemon Emerald (USA).gba") for l in s["LOG"]) and len(s["DEL"]) >= 3, str(s["LOG"][-3:]) + str(s["DIR"]))
 check("...and deleting a link there never touches what it points to", os.path.exists(os.path.join(away, "keep.txt")), str(s["LOG"][-3:]))
+left = [n for n in os.listdir(os.path.join(SD, "gba")) if not n.startswith(".") and not os.path.islink(os.path.join(SD, "gba", n))]
+check("the Library counts games (not files) per system", s.get("LIB", {}).get("gba") == (0, len(left)), str(s.get("LIB")) + str(left))
 if os.path.islink(os.path.join(SD, "gba", "linkout")):
     os.unlink(os.path.join(SD, "gba", "linkout"))
 

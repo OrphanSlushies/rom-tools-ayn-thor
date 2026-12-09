@@ -2154,6 +2154,21 @@ static void scan_library(void)
             prog_detail(e->d_name);
             l[k].present[st] = true;
             tree_size(p, &l[k].bytes[st], &l[k].files[st]);
+            DIR *gd = opendir(p);
+            if (gd)
+            {
+                struct dirent *ge;
+                char gp[MAXP];
+                while ((ge = readdir(gd)))
+                {
+                    if (ge->d_name[0] == '.') { continue; }
+                    pjoin(gp, sizeof gp, p, ge->d_name);
+                    struct stat gs;
+                    if (lstat(gp, &gs) != 0) { continue; }   /* lstat: a link is neither a file nor a folder here */
+                    if (S_ISREG(gs.st_mode) || (S_ISDIR(gs.st_mode) && folder_kind(ge->d_name) == FK_GAME)) { l[k].games[st]++; }
+                }
+                closedir(gd);
+            }
         }
         closedir(d);
     }
