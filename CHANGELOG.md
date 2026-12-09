@@ -2,6 +2,10 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.9.1: smoother Glass panels
+
+- Fixed: in the Glass style, a dark band showed along the top inside every panel, card and dialog. It was the panel's own shadow showing through the see-through glass. Shadows now only fall outside the box, so the top edge is clean (the same kind of fix as the bottom edge got before).
+
 ## 1.9.0: one Library for everything
 
 ![A system's box art on top, the Library below](docs/screenshots/hero-both-screens.png)

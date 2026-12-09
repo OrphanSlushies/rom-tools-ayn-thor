@@ -291,7 +291,13 @@ void gfx_shadow(Canvas *c, Rect r, float rad, float blur, float dy, uint32_t arg
             }
             float f = 1.0f - d / blur;
             if (f <= 0) { continue; }
-            blend(p + x, argb, (int)(f * f * 255));
+            /* never under the box itself: the shadow is offset down, so its soft edge would otherwise
+               show through a see-through box as a dark band along the top */
+            float d0 = sd_rrect(x + 0.5f, py, cx, cy - dy, hx, hy, rad);
+            if (d0 < 0) { continue; }
+            int a8 = (int)(f * f * 255);
+            if (d0 < 1) { a8 = (int)(a8 * d0); }
+            blend(p + x, argb, a8);
         }
     }
 }

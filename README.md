@@ -10,6 +10,8 @@
 
 ## What's new
 
+**1.9.1:** the Glass style no longer has a dark band along the top of its panels.
+
 **1.9.0: one Library for everything.** Storage and Library are now one **Library** tab. The top shows how full internal storage and the SD card are (tap one to look through its folders), and below it every system with its games, size and storage. Open a system and its games appear as box art from both storages, biggest first or A to Z. Tap a game to move it or file it under another system, or tap its trash button to delete it. Updates, DLC and mods folders sit after the games.
 
 **1.8.1: fixes.** ™ and other symbols in game names show properly, **Updates** and Switch title-ID folders no longer show up as games, and "1 files" is now "1 file".

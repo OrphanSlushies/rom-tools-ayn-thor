@@ -4,7 +4,7 @@
 #include "plat.h"
 
 #define MAXP 1024
-#define APP_VERSION "1.9.0"
+#define APP_VERSION "1.9.1"
 
 typedef struct {
     char downloads[MAXP], int_roms[MAXP], sd_roms[MAXP];
