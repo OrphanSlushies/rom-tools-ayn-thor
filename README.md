@@ -10,6 +10,8 @@
 
 ## What's new
 
+**1.9.3:** Delete sits alone on the left of the game menu, away from Cancel.
+
 **1.9.2: a tidier Library.** Move and Delete sit at opposite ends of the game menu, games are counted as games, and the sort button says what it does.
 
 **1.9.1:** the Glass style no longer has a dark band along the top of its panels.

@@ -2,6 +2,10 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.9.3
+
+- Game menu: **Delete** now sits alone on the far left, and **Cancel**, Another system and Move are on the right, so reaching for Cancel never lands on Delete.
+
 ## 1.9.2: a tidier Library
 
 - **Game menu:** Move to SD card / internal and Another system now sit on the far left, with Delete on the far right, so one isn't tapped for the other. The menu shows the game's name and where it is (SD card / Roms / gba).

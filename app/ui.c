@@ -2116,10 +2116,10 @@ static void modal_dl_item(Canvas *c)
 static void modal_entry(Canvas *c)
 {
     int other0 = 1 - U.m_storage;
-    /* Move on the far left, Delete on the far right, so one isn't tapped for the other */
-    const char *labels[4] = { other0 == ST_SD ? "Move to SD card" : "Move to internal", "Another system…", "Cancel", "Delete…" };
+    /* Delete alone on the far left; Cancel and the moves on the right, so Cancel is never next to Delete */
+    const char *labels[4] = { "Delete…", "Cancel", "Another system…", other0 == ST_SD ? "Move to SD card" : "Move to internal" };
     float mw = S(1200) > U.w - S(60) ? U.w - S(60) : S(1200);
-    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(14) + gfx_line_h(T_BODY) + S(8) + gfx_line_h(T_SMALL) + S(40) + modal_buttons_split_h(rect(0, 0, mw, 0), labels, 4, 2));
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(14) + gfx_line_h(T_BODY) + S(8) + gfx_line_h(T_SMALL) + S(40) + modal_buttons_split_h(rect(0, 0, mw, 0), labels, 4, 1));
     float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
     char shown[300];
     if (!U.m_dir && sys_by_folder(U.folder) >= 0) { game_name(shown, sizeof shown, U.m_name); } else { snprintf(shown, sizeof shown, "%s", U.m_name); }
@@ -2137,13 +2137,13 @@ static void modal_entry(Canvas *c)
     text_fit(c, T_SMALL, x, y, w, U.m_path[0] ? where : U.folder, T->mut, false);
     int other = 1 - U.m_storage;
     bool other_ok = other == ST_INT || E.sd_ok;
-    int kinds[4] = { B_NORMAL, B_NORMAL, B_QUIET, B_DANGER };
-    bool en[4] = { other_ok, true, true, true };
-    int k = modal_buttons_split(c, r, "entm", labels, kinds, en, 4, 2);
-    if (k == 2 || U.back) { U.back = false; close_modal(); }
-    if (k == 3) { U.modal = M_BR_CONFIRM; U.m_lib = true; U.m_games = sys_by_folder(U.folder) >= 0; U.again = true; }
-    if (k == 0) { engine_move_entry(U.folder, U.m_storage, U.m_name, U.folder, other); close_modal(); }
-    if (k == 1) { U.modal = M_PICK_SYS_ENTRY; U.pick_all = true; sc_sys.off = 0; U.again = true; }
+    int kinds[4] = { B_DANGER, B_QUIET, B_NORMAL, B_NORMAL };
+    bool en[4] = { true, true, true, other_ok };
+    int k = modal_buttons_split(c, r, "entm", labels, kinds, en, 4, 1);
+    if (k == 1 || U.back) { U.back = false; close_modal(); }
+    if (k == 0) { U.modal = M_BR_CONFIRM; U.m_lib = true; U.m_games = sys_by_folder(U.folder) >= 0; U.again = true; }
+    if (k == 3) { engine_move_entry(U.folder, U.m_storage, U.m_name, U.folder, other); close_modal(); }
+    if (k == 2) { U.modal = M_PICK_SYS_ENTRY; U.pick_all = true; sc_sys.off = 0; U.again = true; }
 }
 
 static void modal_confirm(Canvas *c, bool del)
