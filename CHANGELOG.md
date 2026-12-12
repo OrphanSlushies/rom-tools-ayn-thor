@@ -2,6 +2,16 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.9.4: visual fixes
+
+- **Library:** the trash can on each game's Delete button is now centred in the button (it sat a little to the left). The same fix applies to every icon-only button.
+- **Scroll bars** now sit in the margin beside a list instead of on top of the cards' right edges (Library, Sort, Settings, the storage browser and the dialogs).
+- **Storage cards** (Library top) are a little taller, so the usage bar no longer crowds the "192 GB of 252 GB used" line.
+- **Sort preview:** the SD card and internal storage cards' bars no longer touch the line above them.
+- **Dialog buttons** now line up exactly with the dialog's text and cards on both edges.
+- **Deleted files** (Activity > View all) is only as tall as its list instead of filling the screen with empty space.
+- Settings: the box art caption says "Covers in the Library" (the Storage page became the Library in 1.9.0).
+
 ## 1.9.3
 
 - Game menu: **Delete** now sits alone on the far left, and **Cancel**, Another system and Move are on the right, so reaching for Cancel never lands on Delete.

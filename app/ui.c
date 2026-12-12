@@ -492,9 +492,12 @@ static bool button(Canvas *c, const char *id, int idx, Rect r, const char *label
     }
     int ts = r.h < S(70) ? T_SMALL : T_BODY;
     float tw = gfx_text_w(ts, label), isz = r.h * 0.5f;
-    float total = tw + (ic >= 0 ? isz + S(10) : 0);
+    /* the gap between icon and label only when there is a label: an icon-only button
+       (the Library's Delete) has its icon dead centre */
+    float gap = (ic >= 0 && label[0]) ? S(10) : 0;
+    float total = tw + (ic >= 0 ? isz + gap : 0);
     float x = r.x + (r.w - total) / 2;
-    if (ic >= 0) { icon(c, ic, x + isz / 2, r.y + r.h / 2, isz, fg); x += isz + S(10); }
+    if (ic >= 0) { icon(c, ic, x + isz / 2, r.y + r.h / 2, isz, fg); x += isz + gap; }
     text(c, ts, x, r.y + (r.h - gfx_line_h(ts)) / 2, label, fg);
     if (focused(hid)) { focus_ring(c, r, g_glass && kind != B_QUIET ? r.h / 2 : D(g_rm.radius_ctrl)); }
     return clicked;
@@ -593,7 +596,8 @@ static void scroll_end(Canvas *c, Scroll *s, float content)
         float th = s->view_h * s->view_h / content;
         if (th < S(60)) { th = S(60); }
         float ty = s->view.y + (s->view_h - th) * (s->off / maxo);
-        gfx_rrect(c, rect(s->view.x + s->view.w - D(7), ty, D(4), th), D(2), T->box, T->box);
+        /* in the gutter just right of the view, never over the rows' right edges */
+        gfx_rrect(c, rect(s->view.x + s->view.w + S(6), ty, D(4), th), D(2), T->box, T->box);
     }
 }
 
@@ -922,7 +926,7 @@ static void page_library(Canvas *c, Rect cr)
     float x = cr.x + S(40), w = cr.w - S(80);
 
     /* both storages: used, free, and tap one to look through its folders */
-    float ch = S(206), gapc = S(20);
+    float ch = S(226), gapc = S(20);   /* room for the bar below the icon and the used line */
     storage_card(c, rect(x, y, (w - gapc) / 2, ch), ST_INT);
     storage_card(c, rect(x + (w + gapc) / 2, y, (w - gapc) / 2, ch), ST_SD);
     y += ch + S(20);
@@ -1815,7 +1819,7 @@ static void page_settings(Canvas *c, Rect cr)
         char cap[260];
         if (g_art.state == ART_READY) { char a[32]; fmt_size(a, sizeof a, (double)g_art.cache_bytes); snprintf(cap, sizeof cap, "Box art for %d games from the LaunchBox Games Database  ·  %s of covers saved", g_art.games, a); }
         else if (g_art.state == ART_GETTING || g_art.state == ART_FAILED) { snprintf(cap, sizeof cap, "%s", g_art.msg); }
-        else { snprintf(cap, sizeof cap, "Covers on the Storage page, from the LaunchBox Games Database (downloads its game list once, about 100 MB)"); }
+        else { snprintf(cap, sizeof cap, "Covers in the Library, from the LaunchBox Games Database (downloads its game list once, about 100 MB)"); }
         card(c, rect(x, y, w, th), S(22), false);
         if (toggle(c, "t_art", rect(x, y, w, th), "Show box art", cap, &v))
         {
@@ -1864,24 +1868,24 @@ static void close_modal(void) { U.modal = M_NONE; U.again = true; }
    instead, away from the others (so Move never sits next to Delete). Too wide: one per row. */
 static int modal_buttons_split(Canvas *c, Rect r, const char *id, const char **labels, const int *kinds, const bool *enabled, int n, int nleft)
 {
-    float bh = S(80), x = r.x + r.w - S(36), y = r.y + r.h - bh - S(32);
+    float bh = S(80), x = r.x + r.w - S(40), y = r.y + r.h - bh - S(32);
     int res = -1;
     float total = nleft > 0 ? S(60) : 0;
     for (int i = 0; i < n; i++) { total += button_w(labels[i], bh, false) + S(14); }
-    bool stack = total > r.w - S(72);
+    bool stack = total > r.w - S(80);
     if (stack) { bh = S(74); y = r.y + r.h - S(32) - n * (bh + S(12)) + S(12); }
     for (int i = n - 1; i >= nleft; i--)
     {
-        float bw = stack ? r.w - S(72) : button_w(labels[i], bh, false);
-        Rect b = stack ? rect(r.x + S(36), y + i * (bh + S(12)), bw, bh) : rect(x - bw, y, bw, bh);
+        float bw = stack ? r.w - S(80) : button_w(labels[i], bh, false);
+        Rect b = stack ? rect(r.x + S(40), y + i * (bh + S(12)), bw, bh) : rect(x - bw, y, bw, bh);
         if (button(c, id, i, b, labels[i], kinds[i], enabled ? enabled[i] : true, -1)) { res = i; }
         if (!stack) { x -= bw + S(14); }
     }
-    float lx = r.x + S(36);
+    float lx = r.x + S(40);
     for (int i = 0; i < nleft; i++)
     {
-        float bw = stack ? r.w - S(72) : button_w(labels[i], bh, false);
-        Rect b = stack ? rect(r.x + S(36), y + i * (bh + S(12)), bw, bh) : rect(lx, y, bw, bh);
+        float bw = stack ? r.w - S(80) : button_w(labels[i], bh, false);
+        Rect b = stack ? rect(r.x + S(40), y + i * (bh + S(12)), bw, bh) : rect(lx, y, bw, bh);
         if (button(c, id, i, b, labels[i], kinds[i], enabled ? enabled[i] : true, -1)) { res = i; }
         if (!stack) { lx += bw + S(14); }
     }
@@ -1897,7 +1901,7 @@ static float modal_buttons_split_h(Rect r, const char **labels, int n, int nleft
 {
     float total = nleft > 0 ? S(60) : 0;
     for (int i = 0; i < n; i++) { total += button_w(labels[i], S(80), false) + S(14); }
-    if (total > r.w - S(72)) { return n * S(86) + S(32); }
+    if (total > r.w - S(80)) { return n * S(86) + S(32); }
     return S(80) + S(32);
 }
 
@@ -1905,7 +1909,7 @@ static float modal_buttons_h(Rect r, const char **labels, int n)
 {
     float total = 0;
     for (int i = 0; i < n; i++) { total += button_w(labels[i], S(80), false) + S(14); }
-    if (total > r.w - S(72)) { return n * S(86) + S(32); }
+    if (total > r.w - S(80)) { return n * S(86) + S(32); }
     return S(80) + S(32);
 }
 
@@ -2341,7 +2345,7 @@ static void preview_space_line(Canvas *c, Rect r, int st, long long need, int n)
     if (E.total_b[st] > 0 && need > 0)
     {
         /* what's used now, and what this sort adds on top */
-        Rect br = rect(tx, r.y + r.h - S(26), tw, S(10));
+        Rect br = rect(tx, r.y + r.h - S(28), tw, S(10));   /* clear of the line above it */
         double used = 1.0 - (double)fr / (double)E.total_b[st], add = (double)need / (double)E.total_b[st];
         bar(c, br, used + add, over ? T->warn : T->acc2);
         bar(c, br, used, T->acc);
@@ -2376,7 +2380,7 @@ static void modal_preview(Canvas *c)
                                 : "Some won't fit in the space that's free. They stay in Downloads; the rest are sorted.";
     float subh = text_wrap(c, T_SMALL, 0, 0, mw - S(80), sub, 0, false);
     /* space on each storage: side by side on the top screen, stacked on the bottom one */
-    float sh = S(122), rh = S(104), gap = S(10);
+    float sh = S(138), rh = S(104), gap = S(10);
     bool two = U.wide;
     int sts[2] = { ST_SD, ST_INT }, ns = 0;
     for (int k = 0; k < 2; k++) { if (sts[k] == ST_INT || E.sd_ok) { sts[ns++] = sts[k]; } }
@@ -2568,7 +2572,11 @@ static void modal_deleted(Canvas *c)
 {
     const char *labels[1] = { "Close" };
     float mw = S(1500) > U.w - S(60) ? U.w - S(60) : S(1500);
-    Rect r = modal_frame(c, mw, U.h - S(80));
+    /* as tall as the list needs (a few deletions no longer leave a screen-high empty sheet) */
+    float rh = S(118), gap = S(10);
+    float mh = S(36) + gfx_line_h(T_SECTION) + S(6) + gfx_line_h(T_SMALL) + S(20) + E.ndels * (rh + gap) + modal_buttons_h(rect(0, 0, mw, 0), labels, 1);
+    if (mh > U.h - S(80)) { mh = U.h - S(80); }
+    Rect r = modal_frame(c, mw, mh);
     float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
     long long tot = 0;
     for (int i = 0; i < E.ndels; i++) { tot += E.dels[i].bytes; }
@@ -2582,7 +2590,6 @@ static void modal_deleted(Canvas *c)
     float bh = modal_buttons_h(rect(0, 0, mw, 0), labels, 1);
     Rect view = rect(x - S(8), y, w + S(16), r.y + r.h - bh - y);
     scroll_begin(c, &sc_del, view);
-    float rh = S(118), gap = S(10);
     for (int v = 0; v < E.ndels; v++)
     {
         float ry = y + v * (rh + gap) - sc_del.off;
