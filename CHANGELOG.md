@@ -18,12 +18,10 @@ Every version of ROM Tools for Android, newest first. Each one is on the [Releas
 
 ## 1.9.2: a tidier Library
 
-- **Game menu:** Move to SD card / internal and Another system now sit on the far left, with Delete on the far right, so one isn't tapped for the other. The menu shows the game's name and where it is (SD card / Roms / gba).
-- **One way to see a console's games:** opening a console's folder from the storage browser (Roms / gba) now opens that system's page, with both storages and Move. Back returns to the browser.
-- **Games, not files:** the Library and each system say "12 games" instead of counting every file, and the raw folder name is gone from the list.
-- **Clearer sort button:** "Sort: A to Z" or "Sort: Biggest first".
-- **Less clutter:** games without box art just show the console's tag, the storage cards say "419 GB of 477 GB used" (no more cut-off text on the bottom screen), and the Rescan button is gone because the Library reads itself afresh each time you open it.
-- 1 new automated check (172 in all).
+- Game menu: **Move** on the far left, **Delete** on the far right, so one isn't tapped for the other.
+- Opening a console folder from the storage browser opens that system's page (both storages, Move).
+- Systems show "12 games" instead of file counts; the sort button says "Sort: A to Z".
+- Games without box art just show the console's tag; storage cards no longer cut off on the bottom screen; Rescan is gone (the Library refreshes itself).
 
 ## 1.9.1: smoother Glass panels
 
