@@ -1,6 +1,7 @@
 /* engine.c: the ROM sorter (same rules as RomTools.Engine.cs) running on the device itself. */
 #include "engine.h"
 #include "art.h"
+#include "backup.h"
 #include "unarc.h"
 #include "chd.h"
 
@@ -3180,6 +3181,7 @@ void engine_start(const char *data_dir)
     lc_load();
     dels_load();
     art_start();
+    bk_start();
     pthread_mutex_lock(&E.mu);
     engine_log("ROM Tools %s started", APP_VERSION);
     push(J_REFRESH, 0, 0, 0, 0, 0);

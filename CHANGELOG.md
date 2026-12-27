@@ -2,6 +2,17 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.10.0: automatic backups
+
+- **New Backups tab:** ROM Tools now backs up the Thor's apps with their saves and private data to the microSD card, by itself.
+- **Automatic:** turn it on once. It runs while the Thor charges with the screen off, copies only the apps that changed, and stops as soon as you pick the Thor up.
+- **Nothing gets closed:** an app is paused while it is copied, then goes on. Apps that are playing sound or working in the background wait for a later run.
+- **Game saves outside apps** are included too: save files and save states that RetroArch, Azahar and others keep in shared folders.
+- **Restore** one app at a time, also one that is no longer installed. Apps up to 1 GB keep up to three older versions to go back to.
+- **Checked:** every backup is read back from the card and compared, and a restore checks the backup before anything on the Thor changes.
+- Any app can be turned off, and its backups deleted. ROM files are not copied.
+- Backups need the AYN Thor's own root service. New permissions: the list of installed apps (to show their names) and running after a restart (for the schedule).
+
 ## 1.9.4: visual fixes
 
 - **Library:** the trash can on each game's Delete button is now centred in the button (it sat a little to the left). The same fix applies to every icon-only button.

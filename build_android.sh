@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds ROM Tools for Android (arm64): build/rom-tools-android-v<version>.apk. Pure C, one native
-# library, no Java code.
+# library and one small Java class (tools/mkdex.sh).
 #
 # 1. The test gate (./test.sh) runs first; nothing is built if any check fails.
 # 2. With Google's official toolchain in toolchain/ (unpack the downloads with tools/get_toolchain.py)
@@ -11,8 +11,8 @@
 #    certificate (tools/release-cert.sha256), so every APK can update the installed app.
 set -e
 cd "$(dirname "$0")"
-VERSION=1.9.4
-CODE=31
+VERSION=1.10.0
+CODE=32
 . tools/toolchain.sh
 toolchain_report
 [ -f keys/release-key.pem ] || { echo "keys/release-key.pem is missing: the APK must be signed with the release key"; exit 1; }
@@ -23,13 +23,14 @@ echo "== building the native library"
 mkdir -p build/obj
 rm -f build/obj/*.o
 [ -f build/font_data.c ] || python3 tools/mkfont.py build/font_data.c
+python3 tools/mkscript.py app/thor-backup.sh build/backup_sh.c
 CF="--target=aarch64-linux-android30 -O2 -g -fno-omit-frame-pointer -fPIC -fno-stack-protector -mno-outline-atomics -fno-math-errno -fvisibility=hidden -ffunction-sections -fdata-sections -Wall -Werror -Wno-unused-parameter -Iapp"
 if [ -n "$NDK_SYSROOT" ]; then
   CF="$CF --sysroot=$NDK_SYSROOT -DROMTOOLS_NDK"
 else
   CF="$CF -ffreestanding -fbuiltin -nostdlibinc -Iapp/shim"
 fi
-for f in app/gfx.c app/engine.c app/art.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/glass.c app/android_main.c app/romui.c build/font_data.c; do
+for f in app/gfx.c app/engine.c app/art.c app/backup.c app/ui.c app/unarc.c app/un7z.c app/unrar.c app/chd.c app/glass.c app/android_main.c app/romui.c build/font_data.c build/backup_sh.c; do
   clang $CF -c "$f" -o "build/obj/$(basename "$f" .c).o"
 done
 if [ -n "$NDK_SYSROOT" ]; then
