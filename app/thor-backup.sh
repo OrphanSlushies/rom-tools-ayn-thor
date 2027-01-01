@@ -22,7 +22,7 @@ case $B in /*) ;; *) echo "start it by its full path"; exit 1 ;; esac
 W=$B/work
 ME=com.romtools.thor
 SAVES=romtools.saves           # the game saves outside the apps' own folders, kept like an app
-SMALL=1073741824
+SMALL=1073741824               # also: bigger apps wait until the others are done
 KEEP=3
 umask 077
 cd / || exit 1
@@ -73,11 +73,16 @@ freeze() {   # $1 uid: every process of the app; a second look catches one that 
     [ $new = 0 ] && break
   done
 }
-STORE=
+STORE=; RUN=
 finish() {
   trap - EXIT
   thaw
-  [ -z "$JOB" ] || killtree $JOB
+  stop_job
+  # however it ended: no half copy stays on the card, and the app hears about it
+  if [ -n "$RUN" ]; then
+    case $PKG in -|'') ;; *) [ -f "$STORE/Apps/$PKG~new/ready" ] || rm -rf "$STORE/Apps/$PKG~new" ;; esac
+    WHY=${WHY:-cut}; report "${ONE:+$ONE It was cut off}"; make_list
+  fi
   echo romtools > $X/sys/power/wake_unlock 2>/dev/null
   STATE=idle; PKG=-; PHASE=-; status
   rm -rf $W/lock $B/stop
@@ -102,25 +107,48 @@ go_on() {       # called about every second
   if [ $((TICK % 10)) = 0 ] && ! plugged; then WHY=unplugged; return 1; fi
   return 0
 }
-killtree() { local c; for c in $(pgrep -P $1 2>/dev/null); do killtree $c; done; kill $1 2>/dev/null; }
 JOB=
+# A copy is stopped at its source: only the program that reads the data is killed. The rest of the pipe then sees the
+# end of its input and ends by itself. (Killing the shells of the job too made the Thor's sh run this script's own
+# TERM trap now and then, or hang.) The source writes its process id to $W/src and becomes that program.
+stop_source() {
+  local p
+  p=$(cat $W/src 2>/dev/null)
+  [ -n "$p" ] || return 0
+  # still the program that was started, not another one that got its number
+  tr '\000' '\n' < /proc/$p/cmdline 2>/dev/null | grep -q -x -e tar -e cat -e sha256sum -e '.*/thor-backup\.sh' && kill -KILL $p 2>/dev/null
+  rm -f $W/src
+}
+stop_job() {
+  local n
+  [ -n "$JOB" ] || return 0
+  n=0
+  while [ ! -f $W/ended ] && [ $n -lt 100 ]; do stop_source; sleep 0.1; n=$((n + 1)); done
+  JOB=
+}
+stop_source      # left by a run that was killed
+job_run() { ( "$@" ); echo $? > $W/ended.tmp; mv $W/ended.tmp $W/ended; }
 guarded() {     # $1 = file that grows ("" = none); runs the rest, 99 when it had to stop
   local grows base n s rc
   grows=$1; shift
   base=$DONE
-  "$@" &
+  rm -f $W/src $W/ended
+  job_run "$@" &
   JOB=$!
   n=0
-  while kill -0 $JOB 2>/dev/null; do
+  while [ ! -f $W/ended ]; do
+    kill -0 $JOB 2>/dev/null || [ -f $W/ended ] || break
     sleep 0.2; n=$((n + 1))
     [ $((n % 4)) = 0 ] || continue
-    if ! go_on; then thaw; killtree $JOB; wait $JOB 2>/dev/null; JOB=; return 99; fi
+    if ! go_on; then thaw; stop_job; return 99; fi
     if [ -n "$grows" ]; then s=$(stat -c %s "$grows" 2>/dev/null); DONE=$(awk -v a=$base -v b=${s:-0} 'BEGIN { printf "%.0f", a + b }'); fi
     status
   done
-  wait $JOB; rc=$?
+  wait $JOB
   JOB=
-  return $rc
+  rm -f $W/src
+  rc=$(cat $W/ended 2>/dev/null)
+  return ${rc:-1}
 }
 
 # ---------------------------------------------------------------- the card
@@ -309,7 +337,7 @@ tar_run() {   # $1 folder, $2 kind; writes the tar to stdout
 copy_run() {  # $1 target, then the command that makes the data: writes it and its SHA-256
   local to
   to=$1; shift
-  { ( "$@" ); echo $? > $W/rc1; } | { tee "$to"; echo $? > $W/rc2; } | sha256sum > $W/sum
+  { ( echo $BASHPID > $W/src; "$@" ); echo $? > $W/rc1; } | { tee "$to"; echo $? > $W/rc2; } | sha256sum > $W/sum
 }
 copy() {      # $1 target, rest = command -> adds a "file" line to $W/new.txt
   local to s rc
@@ -322,7 +350,8 @@ copy() {      # $1 target, rest = command -> adds a "file" line to $W/new.txt
   s=$(stat -c %s "$to")
   echo "file $s $(cut -c 1-64 $W/sum) ${to##*/}" >> $W/new.txt
 }
-check_run() { sha256sum < "$1" > $W/sum; }
+cat_run() { exec cat "$1"; }
+check_run() { echo $BASHPID > $W/src; exec sha256sum < "$1" > $W/sum; }
 check_file() {   # $1 file, $2 hash
   PHASE=check; status
   guarded "" check_run "$1"
@@ -355,7 +384,7 @@ write_backup() {
       fi
     fi
     PHASE=copy; status
-    if [ $what = apk ]; then copy "$dest/$name" cat "$X$b"
+    if [ $what = apk ]; then copy "$dest/$name" cat_run "$X$b"
     else
       if [ $a = int ] || [ $a = sd ]; then ( cd "$(saves_root $a)" && find_saves ); copy "$dest/$name" tar_run "$(saves_root $a)" $a
       else copy "$dest/$name" tar_run "$(root_of $p $a)" $a; fi
@@ -412,6 +441,8 @@ backup_one() {   # $1 package, $2 = 1 also when it became much smaller; 99 = sto
       MSG="It has far less data than its backup, as after a reset. The older backup was kept. Use Back up now on this app to replace it"; return 1
     fi
   fi
+  size=$(awk '$1 == "once" { s += $3 } $1 == "apk" { s += $2 } END { printf "%.0f", s }' $W/info)
+  if [ -n "$SMALLFIRST" ] && awk -v s=$size -v m=$SMALL 'BEGIN { exit !(s > m) }'; then echo "$size $p" >> $W/bigger; return 98; fi
   if [ $MODE = auto ] && [ -n "$U" ] && busy_app $p $U; then LATER=$((LATER + 1)); return 0; fi
   if [ -n "$U" ]; then freeze $U; info_of $p $W/info; fi
   grep -q '^root .* unreadable$' $W/info && { thaw; MSG="its files cannot be read"; return 1; }
@@ -454,8 +485,10 @@ make_list() {   # what is on the card -> $B/list: package|seconds|bytes|version|
 }
 report() { { echo "time $(date +%s)"; echo "mode $MODE"; echo "saved $SAVED"; echo "same $SAME"; echo "failed $FAILED"; echo "later $LATER"; echo "bytes $BYTES"; echo "why ${WHY:-done}"; echo "text $1"; } > $W/last.tmp; give $W/last.tmp $B/last; }
 
+# every run that is cut off starts the app it was at again, so one huge app must not keep the others waiting:
+# small apps go first, then the big ones from small to big
 backup_all() {
-  local p q rc
+  local p
   pm list packages -3 -U 2>/dev/null | tr -d '\r' > $W/third
   pm list packages -U 2>/dev/null | tr -d '\r' > $W/uids
   { echo $SAVES; sed -n 's/^package:\([^ ]*\).*/\1/p' $W/third | LC_ALL=C sort; } > $W/all
@@ -467,12 +500,23 @@ backup_all() {
   done < $W/all
   [ -z "$ONE" ] || echo "$ONE" > $W/todo
   COUNT=$(wc -l < $W/todo | tr -d ' ')
+  : > $W/bigger
+  SMALLFIRST=1; [ -z "$ONE" ] || SMALLFIRST=
+  backup_these
+  SMALLFIRST=
+  [ -z "$WHY" ] && [ -s $W/bigger ] || return 0
+  sort -n $W/bigger | sed 's/^[0-9]* //' > $W/todo
+  backup_these
+}
+backup_these() {
+  local q rc
   while read -r q <&4; do
     INDEX=$((INDEX + 1))
     go_on || break
     if [ -n "$ONE" ]; then backup_one $q 1; else backup_one $q 0; fi
     rc=$?
     [ $rc = 99 ] && break
+    if [ $rc = 98 ]; then INDEX=$((INDEX - 1)); continue; fi
     if [ $rc != 0 ]; then FAILED=$((FAILED + 1)); problem $q "$MSG"; fi
   done 4< $W/todo
 }
@@ -498,8 +542,10 @@ put_back() {
   rm -rf "$1/.romtools-new" "$1/.romtools-moved"
   rmdir "$1/.romtools-old"
 }
-put_all_back() { bad=; for k in ce de ext obb; do r=$(root_of "$1" $k); [ -d "$r" ] || continue; put_back "$r" $k || bad=" Part of its data is in $r/.romtools-old."; done; }
+put_all_back() {
   local k r
+  bad=; for k in ce de ext obb; do r=$(root_of "$1" $k); [ -d "$r" ] || continue; put_back "$r" $k || bad=" Part of its data is in $r/.romtools-old."; done
+}
 swap_in() {
   mkdir -m 700 "$1/.romtools-old" || return 1
   ( cd "$1" && entries $2 ) > $W/old
@@ -534,7 +580,7 @@ install_app() {   # $1 package, $2 backup folder
   case $out in *Success*) return 0 ;; esac
   MSG="Android did not install it: $(printf '%s' "$out" | cut -c 1-160)"; return 1
 }
-unpack_run() { umask 000; cd "$1" && exec tar --numeric-owner -xf "$2" 2> $W/tar.err; }
+unpack_run() { echo $BASHPID > $W/src; umask 000; cd "$1" && exec tar --numeric-owner -xf "$2" 2> $W/tar.err; }
 
 restore_saves() {   # $1 backup folder: puts the files back where they were; what is there now is kept as an older backup first
   local now rc k r f
@@ -667,9 +713,11 @@ status
 [ $MODE = list ] || mend
 case $MODE in
   auto|now)
+    RUN=1
     backup_all
     if [ -z "$WHY" ] && [ -z "$ONE" ]; then date +%s > $W/complete.tmp; give $W/complete.tmp $B/complete; fi
-    report "$(if [ -n "$ONE" ]; then echo "$ONE $MSG"; fi)" ;;
+    report "$(if [ -n "$ONE" ]; then echo "$ONE $MSG"; fi)"
+    RUN= ;;
   restore)
     restore_one "$ONE" "$WHICH"; rc=$?
     if [ $rc = 0 ]; then SAVED=1; else FAILED=1; [ $rc = 99 ] && MSG="Stopped. Nothing was changed"; fi

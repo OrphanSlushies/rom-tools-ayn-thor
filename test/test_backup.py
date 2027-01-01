@@ -307,6 +307,8 @@ try:
     put(big, os.urandom(1 << 20) * 400, 10177)
     keep = sorted(os.listdir(A + "org.game.two"))
     two2 = proc(10177)
+    def copying():
+        return subprocess.run(["pgrep", "-af", A + "org.game.two~new|" + R + "/data/app"], capture_output=True, text=True).stdout
     def paused_copy():
         for _ in range(600):
             if os.path.exists(A + "org.game.two~new/ce.tar") and state(two2) == "T":
@@ -319,17 +321,45 @@ try:
     check("the app is paused while it is copied", ok)
     check("waking the Thor stops the run and the app goes on", state(two2) != "T" and time.time() - t < 5 and val("last", "why") == "awake", (time.time() - t, get(B + "/last")))
     check("the previous backup is untouched", sorted(os.listdir(A + "org.game.two")) == keep and not os.path.exists(A + "org.game.two~new"))
+    check("the page hears of it: a list, and nothing left running", "app org.game.one|" in get(B + "/list") and val("status", "state") == "idle" and not copying(), copying())
     put(ST + "/wake", "Asleep")
+    bad = []
+    for n in range(12):     # stopped at any moment: cleaned up and reported every time
+        os.path.exists(B + "/last") and os.unlink(B + "/last")
+        put(ST + "/wake", "Asleep")
+        p = start("auto"); paused_copy(); time.sleep(0.11 * n)
+        put(ST + "/wake", "Awake"); t = time.time(); p.wait(30)
+        if val("last", "why") != "awake" or os.path.exists(A + "org.game.two~new") or copying() or state(two2) == "T" or time.time() - t > 6:
+            bad.append((n, time.time() - t, get(B + "/last"), copying()))
+    check("stopping works every time (12 tries)", not bad, bad)
+    put(ST + "/wake", "Asleep")
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        os.path.exists(B + "/last") and os.unlink(B + "/last")
+        p = start("auto"); paused_copy(); p.send_signal(sig); p.wait(30)
+        check("signal %d: cleaned up and reported too" % sig, val("last", "why") == "cut" and not os.path.exists(A + "org.game.two~new") and not copying() and state(two2) != "T" and val("status", "state") == "idle", get(B + "/last"))
     p = start("now", "org.game.two"); ok = paused_copy()
     p.send_signal(signal.SIGKILL); p.wait()
     was = state(two2)
     run("list")
     check("after a killed run the next start un-pauses the app", ok and was == "T" and state(two2) != "T", (ok, was, state(two2)))
-    subprocess.call(["pkill", "-9", "-f", A + "org.game.two~new"])
+    time.sleep(0.5)
+    check("and ends the copy that was still going", not copying(), copying())
     p = start("now", "org.game.two"); paused_copy(); put(B + "/stop", b""); p.wait(20)
     check("Stop works", val("last", "why") == "stopped" and state(two2) != "T", get(B + "/last"))
     run("auto")
     check("the next automatic run finishes the job", val("last", "saved") == "1" and os.path.getsize(A + "org.game.two/ce.tar") > 400 << 20, get(B + "/last") + get(B + "/problems"))
+    # an app over 1 GB waits until the others are done (org.game.a would be first by name)
+    app("org.game.a", 10180); huge = R + "/data/data/org.game.a/huge"
+    put(huge, b"", 10180); os.truncate(huge, 1100 << 20)
+    put(R + "/data/data/org.game.one/files/day", b"order", 10101)
+    p = start("now"); seen = []
+    while p.poll() is None:
+        k = (val("status", "pkg"), val("status", "index"), val("status", "count"))
+        if val("status", "phase") == "copy" and k not in seen:
+            seen.append(k)
+        time.sleep(0.02)
+    check("big apps are backed up after the small ones", [k[0] for k in seen][-2:] == ["org.game.one", "org.game.a"] and seen[-1][1] == seen[-1][2] and os.path.exists(A + "org.game.a/app.txt"), seen)
+    run("forget", "org.game.a"); os.unlink(ST + "/apps/org.game.a"); shutil.rmtree(R + "/data/data/org.game.a")
     os.unlink(big)
     run("now")
     check("a much smaller app does not replace its backup", os.path.getsize(A + "org.game.two/ce.tar") > 400 << 20 and "org.game.two" in get(B + "/problems"), get(B + "/problems"))
