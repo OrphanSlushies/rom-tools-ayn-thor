@@ -11,8 +11,8 @@
 #    certificate (tools/release-cert.sha256), so every APK can update the installed app.
 set -e
 cd "$(dirname "$0")"
-VERSION=1.10.0
-CODE=32
+VERSION=1.10.1
+CODE=33
 . tools/toolchain.sh
 toolchain_report
 [ -f keys/release-key.pem ] || { echo "keys/release-key.pem is missing: the APK must be signed with the release key"; exit 1; }
