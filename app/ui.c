@@ -5,6 +5,7 @@
    L1/R1 change tabs). */
 #include "ui.h"
 #include "art.h"
+#include "backup.h"
 #include "engine.h"
 #include "romui.h"
 #include "glass.h"
@@ -94,7 +95,8 @@ struct UiState {
     char picker_path[MAXP]; char (*picker_dirs)[256]; int picker_n; char picker_loaded[MAXP];
     int log_seen;
     /* per window: scroll positions, background cache, screens */
-    Scroll sc_dl, sc_lib, sc_dir, sc_log, sc_set, sc_pick, sc_sys, sc_prev, sc_undo, sc_br, sc_del;
+    Scroll sc_dl, sc_lib, sc_dir, sc_log, sc_set, sc_pick, sc_sys, sc_prev, sc_undo, sc_br, sc_del, sc_bk;
+    char bk_pkg[128]; long bk_older;          /* Backups page: the app a dialog is about, and which backup (0 newest) */
     uint32_t *bg; int bgw, bgh; const void *bgt; Rect shadow_r[2]; float shadow_rad[2];
     int screens, here; bool other_open; int action;
 };
@@ -111,6 +113,7 @@ static UiState *Up;
 #define sc_undo (U.sc_undo)
 #define sc_br (U.sc_br)
 #define sc_del (U.sc_del)
+#define sc_bk (U.sc_bk)
 #define g_bg (U.bg)
 #define g_bgw (U.bgw)
 #define g_bgh (U.bgh)
@@ -118,7 +121,7 @@ static UiState *Up;
 #define g_shadow_r (U.shadow_r)
 #define g_shadow_rad (U.shadow_rad)
 
-enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO, M_BR_ENTRY, M_BR_CONFIRM, M_DELETED };
+enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO, M_BR_ENTRY, M_BR_CONFIRM, M_DELETED, M_BK_APP, M_BK_RESTORE, M_BK_FORGET };
 
 
 #define S(v) ((v) * U.u)
@@ -609,12 +612,12 @@ static void row_bg(Canvas *c, Rect r, uint32_t id)
 }
 
 /* ------------------------------------------------------------------ layout pieces */
-#define NPAGES 4
-enum { PG_SORT, PG_LIB, PG_ACT, PG_SET };
+#define NPAGES 5
+enum { PG_SORT, PG_LIB, PG_ACT, PG_SET, PG_BK };
 /* the tabs, left to right. The Library holds the storage overview, the systems, each system's games
    and the folder browser (Storage was a tab of its own in 1.8). */
-static const int k_order[NPAGES] = { PG_SORT, PG_LIB, PG_ACT, PG_SET };
-static const char *k_pages[NPAGES] = { "Sort", "Library", "Activity", "Settings" };
+static const int k_order[NPAGES] = { PG_SORT, PG_LIB, PG_BK, PG_ACT, PG_SET };
+static const char *k_pages[NPAGES] = { "Sort", "Library", "Backups", "Activity", "Settings" };
 static int tab_of(int page) { for (int i = 0; i < NPAGES; i++) { if (k_order[i] == page) { return i; } } return 0; }
 
 static void go_page(int p)
@@ -631,7 +634,7 @@ UiState *ui_new(void) { UiState *s = calloc(1, sizeof(UiState)); s->here = -1; r
 void ui_set_screens(UiState *s, int screens, int here, bool other_open) { s->screens = screens; s->here = here; s->other_open = other_open; }
 int ui_take_action(UiState *s) { int a = s->action; s->action = 0; return a; }
 /* 4 was the Storage tab: it is the Library now */
-void ui_open_page(UiState *s, int p) { Up = s; U.page = p == 4 ? PG_LIB : p; if (p == 4 || p == PG_LIB) { U.br_open = false; U.in_folder = false; } }
+void ui_open_page(UiState *s, int p) { Up = s; U.page = p == 4 ? PG_LIB : p == 5 ? PG_BK : p; if (p == 4 || p == PG_LIB) { U.br_open = false; U.in_folder = false; } }
 
 static const char *auto_state(uint32_t *col)
 {
@@ -2658,6 +2661,255 @@ static void page_crash(Canvas *c, Rect cr)
     if (button(c, "crash_ok", 0, rect(x, by, bw, S(80)), "Continue", B_PRIMARY, true, -1) || U.back) { U.back = false; g_crash_report = NULL; U.again = true; }
 }
 
+/* ------------------------------------------------------------------ Backups page
+   The apps with their saves and data, on the microSD card (backup.c, thor-backup.sh). */
+static BkApp *bk_find(const char *pkg) { for (int i = 0; i < g_bk.n; i++) { if (!strcmp(g_bk.app[i].pkg, pkg)) { return &g_bk.app[i]; } } return NULL; }
+
+static float bk_progress(Canvas *c, float x, float y, float w)
+{
+    if (!g_bk.running) { return 0; }
+    float pad = D(g_rm.pad);
+    float ph = D(g_rm.font[ROMUI_TEXT_STRONG] * 1.4f + g_rm.font[ROMUI_TEXT_SMALL] * 1.4f + 10 + g_rm.bar_h), h = ph + pad * 2;
+    Rect r = rect(x, y, w, h);
+    card(c, r, D(g_rm.radius_card), false);
+    float bh = D(g_rm.ctrl_h) - S(16), bw = button_w("Stop", bh, false);
+    bool can = !g_bk.stopping && strcmp(g_bk.phase, "start") && strcmp(g_bk.phase, "install") && strcmp(g_bk.phase, "delete");
+    if (button(c, "bkstop", 0, rect(r.x + r.w - pad - bw, r.y + (h - bh) / 2, bw, bh), "Stop", B_NORMAL, can, -1)) { bk_stop(); }
+    char label[300], line[200], a[32], b[32];
+    bool rest = !strcmp(g_bk.mode, "restore");
+    const char *nm = g_bk.pkg[0] && strcmp(g_bk.pkg, "-") ? bk_name(g_bk.pkg) : "";
+    snprintf(label, sizeof label, "%s%s%s", rest ? "Restoring" : !strcmp(g_bk.mode, "forget") ? "Deleting backups" : "Backing up", nm[0] ? "  ·  " : "", nm);
+    fmt_size(a, sizeof a, (double)g_bk.done); fmt_size(b, sizeof b, (double)g_bk.total);
+    size_t k = 0;
+    line[0] = 0;
+    if (g_bk.count > 1) { k = (size_t)snprintf(line, sizeof line, "App %d of %d  ·  ", g_bk.index, g_bk.count); }
+    bool amount = g_bk.total > 0 && (!strcmp(g_bk.phase, "copy") || !strcmp(g_bk.phase, "restore"));
+    if (g_bk.stopping) { snprintf(line + k, sizeof line - k, "Stopping…"); }
+    else if (amount) { snprintf(line + k, sizeof line - k, "%s of %s", a, b); }
+    else { snprintf(line + k, sizeof line - k, "%s", !strcmp(g_bk.phase, "look") ? "Looking for changes" : !strcmp(g_bk.phase, "check") ? "Checking the copy" : !strcmp(g_bk.phase, "install") ? "Installing" : "Starting…"); }
+    double t = now_s();
+    if (!amount) { U.anim = true; }
+    float frac = amount ? (float)((double)g_bk.done / (double)g_bk.total) : 0;
+    if (frac > 1) { frac = 1; }
+    Rect pr = rect(r.x + pad, r.y + pad, r.w - pad * 2 - bw - S(32), ph);
+    if (g_glass) { glass_progress(c, &GT, pr, D(g_rm.bar_h), label, line, frac, !amount, (float)(t - (long)t), false); }
+    else { romui_progress(R(c), RR(pr), label, line, frac, !amount, (float)(t - (long)t), 0); }
+    return h + S(20);
+}
+
+/* a message instead of the list */
+static void bk_message(Canvas *c, float x, float y, float w, int ic, uint32_t col, const char *msg)
+{
+    float mh = text_wrap(c, T_BODY, 0, 0, w - S(170), msg, 0, false);
+    Rect r = rect(x, y, w, mh + S(80));
+    card(c, r, S(24), false);
+    icon(c, ic, r.x + S(70), r.y + r.h / 2, S(60), col);
+    text_wrap(c, T_BODY, r.x + S(130), r.y + S(40), r.w - S(170), msg, T->fg, true);
+}
+
+static void page_backups(Canvas *c, Rect cr)
+{
+    float y = page_header(c, cr, "Backups", "Your apps with their saves and data, on the microSD card", 0);
+    float x = cr.x + S(40), w = cr.w - S(80);
+    if (!g_bk.ready) { bk_message(c, x, y, w, IC_CLOCK, T->mut, "Looking at the backups…"); U.anim = true; return; }
+    if (g_bk.root == 0) { bk_message(c, x, y, w, IC_WARN, T->warn, "Backups need the Thor's own root service, and it did not answer. It is part of AYN's software: restart the Thor and try again. On another device this page can't work."); return; }
+    if (g_bk.card == 0 && !g_bk.running) { bk_message(c, x, y, w, IC_SD, T->warn, "There is no microSD card. Backups are kept on the card, so they survive a problem with the Thor itself."); return; }
+
+    float th = S(118);
+    bool v = g_bk.automatic;
+    card(c, rect(x, y, w, th), S(22), false);
+    if (toggle(c, "bk_auto", rect(x, y, w, th), "Automatic backups", "While charging with the screen off. Copies only what changed", &v)) { bk_set_auto(v); }
+    y += th + S(18);
+
+    float bh = S(80), b1 = button_w("Back up now", bh, true);
+    if (button(c, "bk_now", 0, rect(x, y, b1, bh), "Back up now", B_PRIMARY, !g_bk.running, IC_SD)) { bk_now(NULL); }
+    int have = 0, bad = 0;
+    for (int i = 0; i < g_bk.n; i++) { have += g_bk.app[i].when > 0; bad += g_bk.app[i].problem[0] && !g_bk.app[i].off; }
+    char l1[200], l2[200], a[32], b[32], wt[48];
+    if (g_bk.last_when) { when_text(wt, sizeof wt, g_bk.last_when); }
+    if (!have) { snprintf(l1, sizeof l1, "Nothing is backed up yet"); }
+    else if (bad) { snprintf(l1, sizeof l1, "%d backed up  ·  %d need%s a look", have, bad, bad == 1 ? "s" : ""); }
+    else { snprintf(l1, sizeof l1, "%d backed up", have); }
+    fmt_size(a, sizeof a, (double)g_bk.used); fmt_size(b, sizeof b, (double)g_bk.card_free);
+    size_t k = 0;
+    l2[0] = 0;
+    if (g_bk.last_when && (!strcmp(g_bk.last_mode, "auto") || !strcmp(g_bk.last_mode, "now")))
+    {
+        k = (size_t)snprintf(l2, sizeof l2, "%s %s  ·  ", !strcmp(g_bk.last_why, "done") ? "Last run" : "Interrupted", wt);
+    }
+    if (g_bk.card == 1) { snprintf(l2 + k, sizeof l2 - k, "%s used, %s free", a, b); }
+    float sx = x + b1 + S(28), right = x + w;
+    text_fit(c, T_STRONG, sx, y + S(6), right - sx, l1, bad ? T->warn : T->fg, false);
+    text_fit(c, T_SMALL, sx, y + S(6) + gfx_line_h(T_STRONG), right - sx, l2, T->mut, false);
+    y += bh + S(24);
+    y += bk_progress(c, x, y, w);
+    /* how a restore went stays on the page until the next run */
+    if (!g_bk.running && !strcmp(g_bk.last_mode, "restore") && time(NULL) - g_bk.last_when < 1800)
+    {
+        char pkg[128], msg[460]; const char *sp = strchr(g_bk.last_text, ' ');
+        snprintf(pkg, sizeof pkg, "%s", g_bk.last_text);
+        char *e = strchr(pkg, ' '); if (e) { *e = 0; }
+        if (g_bk.last_saved) { snprintf(msg, sizeof msg, "%s was restored. Open it once to check it.", bk_name(pkg)); }
+        else { snprintf(msg, sizeof msg, "%s was not restored: %s.", bk_name(pkg), sp && sp[1] ? sp + 1 : "it did not work"); }
+        float mh = text_wrap(c, T_SMALL, 0, 0, w - S(110), msg, 0, false);
+        Rect r = rect(x, y, w, mh + S(44));
+        card(c, r, S(22), false);
+        icon(c, g_bk.last_saved ? IC_CHECK : IC_WARN, r.x + S(48), r.y + r.h / 2, S(42), g_bk.last_saved ? T->good : T->bad);
+        text_wrap(c, T_SMALL, r.x + S(90), r.y + S(22), w - S(110), msg, T->fg, true);
+        y += r.h + S(20);
+    }
+
+    text(c, T_TINY, x + S(4), y, "APPS AND SAVES", T->mut);
+    y += gfx_line_h(T_TINY) + S(12);
+    Rect view = rect(x - S(8), y, w + S(16), cr.y + cr.h - S(24) - y);
+    scroll_begin(c, &sc_bk, view);
+    float rh = S(112), gap = S(12);
+    for (int i = 0; i < g_bk.n; i++)
+    {
+        float ry = y + i * (rh + gap) - sc_bk.off;
+        if (ry + rh < view.y - rh - gap || ry > view.y + view.h + rh + gap) { continue; }
+        BkApp *p = &g_bk.app[i];
+        Rect r = rect(x, ry, w, rh);
+        uint32_t id = hash_id("bk", i);
+        row_bg(c, r, id);
+        if (hit(id, r, true)) { U.modal = M_BK_APP; snprintf(U.bk_pkg, sizeof U.bk_pkg, "%s", p->pkg); U.bk_older = 0; }
+        const char *st; uint32_t col; int ic;
+        if (p->off) { st = "Turned off"; col = T->mut; ic = IC_BOX; }
+        else if (p->problem[0]) { st = "Needs a look"; col = T->warn; ic = IC_WARN; }
+        else if (!p->installed) { st = "Not installed"; col = T->mut; ic = IC_BOX; }
+        else if (p->when) { st = "Backed up"; col = T->good; ic = IC_CHECK; }
+        else { st = "Not yet"; col = T->mut; ic = IC_CLOCK; }
+        if (!strcmp(p->pkg, BK_SAVES) && ic == IC_CLOCK) { ic = IC_FOLDER; }
+        gfx_circle(c, r.x + S(56), r.y + rh / 2, S(32), argb_a(col, 40));
+        icon(c, ic, r.x + S(56), r.y + rh / 2, S(44), col);
+        float cw = chip_w(st), tx = r.x + S(108), mw = r.w - S(108) - cw - S(48);
+        chip(c, r.x + r.w - S(24), r.y + rh / 2, st, col, true);
+        text_fit(c, T_BODY, tx, r.y + S(18), mw, p->name, T->fg, true);
+        char meta[320];
+        if (p->problem[0] && !p->off) { snprintf(meta, sizeof meta, "%c%s", p->problem[0] >= 'a' && p->problem[0] <= 'z' ? p->problem[0] - 32 : p->problem[0], p->problem + 1); }
+        else if (p->when)
+        {
+            fmt_size(a, sizeof a, (double)p->bytes); when_text(wt, sizeof wt, p->when);
+            if (p->nolder) { snprintf(meta, sizeof meta, "%s  ·  %s  ·  %d older version%s", wt, a, p->nolder, p->nolder == 1 ? "" : "s"); } else { snprintf(meta, sizeof meta, "%s  ·  %s", wt, a); }
+        }
+        else if (!strcmp(p->pkg, BK_SAVES)) { snprintf(meta, sizeof meta, "RetroArch, Azahar and others keep saves in shared folders"); }
+        else { snprintf(meta, sizeof meta, "%s", p->pkg); }
+        text_fit(c, T_SMALL, tx, r.y + S(18) + gfx_line_h(T_BODY) + S(4), mw, meta, T->mut, false);
+    }
+    scroll_end(c, &sc_bk, g_bk.n * (rh + gap));
+}
+
+static void modal_bk_app(Canvas *c)
+{
+    BkApp *p = bk_find(U.bk_pkg);
+    if (!p) { close_modal(); return; }
+    bool saves = !strcmp(p->pkg, BK_SAVES);
+    char l1[200], l2[400], a[32], wt[48];
+    if (p->when)
+    {
+        fmt_size(a, sizeof a, (double)p->bytes); when_text(wt, sizeof wt, p->when);
+        snprintf(l1, sizeof l1, "Backed up %s  ·  %s%s%s", wt, a, p->ver[0] ? "  ·  version " : "", p->ver);
+    }
+    else { snprintf(l1, sizeof l1, "Not backed up yet"); }
+    if (p->problem[0]) { snprintf(l2, sizeof l2, "Last time: %s.", p->problem); }
+    else if (saves) { snprintf(l2, sizeof l2, "Save files and save states that emulators keep in shared folders on internal storage and the microSD card, found by their names. Games themselves are not copied."); }
+    else if (p->off) { snprintf(l2, sizeof l2, "Turned off: this app is left out. Backups it already has are kept."); }
+    else if (!p->installed) { snprintf(l2, sizeof l2, "This app isn't on the Thor any more. Restoring installs it again, with its data."); }
+    else { snprintf(l2, sizeof l2, "The app itself, its private data, and its folders in Android/data and Android/obb."); }
+    const char *labels[5]; int kinds[5], what[5]; bool en[5]; int n = 0;
+#define BT(l, k, w, e) (labels[n] = (l), kinds[n] = (k), what[n] = (w), en[n++] = (e))
+    if (p->when) { BT("Delete backups", B_DANGER, 3, !g_bk.running); }
+    int nleft = n;
+    BT("Close", B_QUIET, 0, true);
+    if (p->installed) { BT(p->off ? "Turn on" : "Turn off", B_NORMAL, 4, true); BT("Back up now", p->when ? B_NORMAL : B_PRIMARY, 1, !g_bk.running); }
+    if (p->when) { BT("Restore…", B_PRIMARY, 2, !g_bk.running); }
+#undef BT
+    float mw = S(1300) > U.w - S(60) ? U.w - S(60) : S(1300);
+    float th = text_wrap(c, T_SMALL, 0, 0, mw - S(80), l2, 0, false);
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(16) + gfx_line_h(T_SMALL) + S(18) + th + S(30) + modal_buttons_split_h(rect(0, 0, mw, 0), labels, n, nleft));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    text_fit(c, T_SECTION, x, y, w, p->name, T->fg, true);
+    y += gfx_line_h(T_SECTION) + S(16);
+    text_fit(c, T_SMALL, x, y, w, l1, T->fg, false);
+    y += gfx_line_h(T_SMALL) + S(18);
+    text_wrap(c, T_SMALL, x, y, w, l2, p->problem[0] ? T->warn : T->mut, true);
+    int k = modal_buttons_split(c, r, "bkapp", labels, kinds, en, n, nleft);
+    if (U.back) { U.back = false; close_modal(); return; }
+    if (k < 0) { return; }
+    switch (what[k])
+    {
+    case 0: close_modal(); break;
+    case 1: bk_now(p->pkg); close_modal(); break;
+    case 2: U.modal = M_BK_RESTORE; U.bk_older = 0; U.again = true; break;
+    case 3: U.modal = M_BK_FORGET; U.again = true; break;
+    case 4: bk_set_off(p->pkg, !p->off); U.again = true; break;
+    }
+}
+
+static void modal_bk_restore(Canvas *c)
+{
+    BkApp *p = bk_find(U.bk_pkg);
+    if (!p || !p->when) { close_modal(); return; }
+    bool saves = !strcmp(p->pkg, BK_SAVES);
+    const char *warn = saves ? "Save files with the same names are replaced by the ones from the backup. The saves you have now are backed up first, as an older version. Close your emulators before you start."
+                     : p->installed ? "The app closes, and its saves and data on the Thor are replaced by the backup. Anything you did in it since then is lost."
+                                    : "The app is installed again, with its saves and data from the backup.";
+    const char *labels[2] = { "Cancel", "Restore" };
+    int kinds[2] = { B_QUIET, B_PRIMARY };
+    bool en[2] = { true, !g_bk.running };
+    int nv = 1 + p->nolder;
+    float mw = S(1200) > U.w - S(60) ? U.w - S(60) : S(1200);
+    float th = text_wrap(c, T_SMALL, 0, 0, mw - S(80), warn, 0, false), rh = S(78);
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(20) + th + S(24) + nv * (rh + S(10)) + S(24) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    char t[200];
+    snprintf(t, sizeof t, "Restore %s?", saves ? "the game saves" : p->name);
+    text_fit(c, T_SECTION, x, y, w, t, T->fg, true);
+    y += gfx_line_h(T_SECTION) + S(20);
+    text_wrap(c, T_SMALL, x, y, w, warn, p->installed ? T->warn : T->mut, true);
+    y += th + S(24);
+    for (int i = 0; i < nv; i++)
+    {
+        long id = i ? p->older[i - 1] : 0;
+        Rect b = rect(x, y, w, rh);
+        uint32_t hid = hash_id("bkver", i);
+        row_bg(c, b, hid);
+        if (hit(hid, b, true)) { U.bk_older = id; }
+        bool on = U.bk_older == id;
+        if (on) { gfx_rrect_stroke(c, b, D(g_rm.radius_row + 2), S(4), T->acc); icon(c, IC_CHECK, b.x + S(44), b.y + rh / 2, S(44), T->acc); }
+        char wt[48], l[120];
+        when_text(wt, sizeof wt, i ? p->older[i - 1] : p->when);
+        snprintf(l, sizeof l, "%s%s", wt, i ? "" : "  ·  newest");
+        text_fit(c, T_BODY, b.x + S(84), b.y + (rh - gfx_line_h(T_BODY)) / 2, b.w - S(110), l, T->fg, false);
+        y += rh + S(10);
+    }
+    int k = modal_buttons(c, r, "bkres", labels, kinds, en, 2);
+    if (k == 0 || U.back) { U.back = false; U.modal = M_BK_APP; U.again = true; }
+    if (k == 1) { bk_restore(p->pkg, U.bk_older); close_modal(); }
+}
+
+static void modal_bk_forget(Canvas *c)
+{
+    BkApp *p = bk_find(U.bk_pkg);
+    if (!p) { close_modal(); return; }
+    const char *warn = "Every backup of it on the card is deleted for good. Nothing on the Thor itself changes.";
+    const char *labels[2] = { "Cancel", "Delete" };
+    int kinds[2] = { B_QUIET, B_DANGER };
+    bool en[2] = { true, !g_bk.running };
+    float mw = S(1100) > U.w - S(60) ? U.w - S(60) : S(1100);
+    float th = text_wrap(c, T_SMALL, 0, 0, mw - S(80), warn, 0, false);
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(20) + th + S(36) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    char t[200];
+    snprintf(t, sizeof t, "Delete the backups of %s?", p->name);
+    text_fit(c, T_SECTION, x, y, w, t, T->fg, true);
+    y += gfx_line_h(T_SECTION) + S(20);
+    text_wrap(c, T_SMALL, x, y, w, warn, T->mut, true);
+    int k = modal_buttons(c, r, "bkfor", labels, kinds, en, 2);
+    if (k == 0 || U.back) { U.back = false; U.modal = M_BK_APP; U.again = true; }
+    if (k == 1) { bk_forget(p->pkg); close_modal(); }
+}
+
 /* ------------------------------------------------------------------ input */
 void ui_pointer(UiState *ui, int action, float x, float y)
 {
@@ -2668,7 +2920,7 @@ void ui_pointer(UiState *ui, int action, float x, float y)
     {
         U.down = true; U.dragging = false; U.px = U.sx = x; U.py = U.sy = y; U.drag_sc = NULL;
         U.focus_visible = false; U.nmove = 0;
-        sc_dl.vel = sc_lib.vel = sc_dir.vel = sc_log.vel = sc_set.vel = sc_pick.vel = sc_sys.vel = sc_prev.vel = sc_undo.vel = sc_br.vel = sc_del.vel = 0;
+        sc_dl.vel = sc_lib.vel = sc_dir.vel = sc_log.vel = sc_set.vel = sc_pick.vel = sc_sys.vel = sc_prev.vel = sc_undo.vel = sc_br.vel = sc_del.vel = sc_bk.vel = 0;
         return;
     }
     if (!U.down) { return; }
@@ -2819,6 +3071,7 @@ void ui_debug_open(UiState *ui, int what, int arg)
         U.modal = M_BR_CONFIRM; snprintf(U.m_path, sizeof U.m_path, "%s/%s", E.br_path, d->name); snprintf(U.m_name, sizeof U.m_name, "%s", d->name);
         U.m_dir = d->dir; U.m_size = d->bytes; U.m_files = d->files; U.m_sized = d->sized; U.m_games = E.br_games; U.m_lib = false;
     }
+    if (what >= 12 && what <= 14 && arg < g_bk.n) { U.modal = what == 12 ? M_BK_APP : what == 13 ? M_BK_RESTORE : M_BK_FORGET; U.bk_older = 0; snprintf(U.bk_pkg, sizeof U.bk_pkg, "%s", g_bk.app[arg].pkg); }
     if (what == 10) { U.modal = M_DELETED; sc_del.off = 0; }
     if (what == 11 && arg < E.ndir)
     {
@@ -2853,7 +3106,7 @@ bool ui_frame(UiState *ui, Canvas *c)
     U.again = false;
     U.nfoc = 0;
     scroll_anim(&sc_dl, dt); scroll_anim(&sc_lib, dt); scroll_anim(&sc_dir, dt); scroll_anim(&sc_log, dt);
-    scroll_anim(&sc_set, dt); scroll_anim(&sc_pick, dt); scroll_anim(&sc_sys, dt); scroll_anim(&sc_prev, dt); scroll_anim(&sc_undo, dt); scroll_anim(&sc_br, dt); scroll_anim(&sc_del, dt);
+    scroll_anim(&sc_set, dt); scroll_anim(&sc_pick, dt); scroll_anim(&sc_sys, dt); scroll_anim(&sc_prev, dt); scroll_anim(&sc_undo, dt); scroll_anim(&sc_br, dt); scroll_anim(&sc_del, dt); scroll_anim(&sc_bk, dt);
 
     /* the kit's layout on both screens: a header (title, status, Screens, tabs), then one card */
     float M = D(16), th = S(116);
@@ -2877,6 +3130,7 @@ bool ui_frame(UiState *ui, Canvas *c)
         case 0: page_sort(c, content); break;
         case 1: page_library(c, content); break;
         case 2: page_activity(c, content); break;
+        case PG_BK: page_backups(c, content); break;
         default: page_settings(c, content); break;
         }
     }
@@ -2898,6 +3152,9 @@ bool ui_frame(UiState *ui, Canvas *c)
         case M_BR_ENTRY: modal_br_entry(c); break;
         case M_BR_CONFIRM: modal_br_confirm(c); break;
         case M_DELETED: modal_deleted(c); break;
+        case M_BK_APP: modal_bk_app(c); break;
+        case M_BK_RESTORE: modal_bk_restore(c); break;
+        case M_BK_FORGET: modal_bk_forget(c); break;
         case M_PICK_SYS_DL:
             s = pick_system(c, "psd", "File it under…", U.m_name, U.m_dext);
             if (s == -4) { U.modal = M_DL_ITEM; U.again = true; }

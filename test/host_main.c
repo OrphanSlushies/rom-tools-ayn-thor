@@ -4,6 +4,7 @@
 #include <stdio.h>
 void plat_request_access(void) {}
 #include "../app/art.h"
+#include "../app/backup.h"
 /* the network, for the tests: a URL is the file of the same name in $ROMTOOLS_FAKE_NET */
 int plat_fetch(const char *url, const char *dest, void (*progress)(long long, long long))
 {
@@ -17,6 +18,22 @@ int plat_fetch(const char *url, const char *dest, void (*progress)(long long, lo
     while ((n = fread(buf, 1, sizeof buf, in)) > 0) { fwrite(buf, 1, n, out); done += (long long)n; if (progress) { progress(done, done); } }
     fclose(in); fclose(out);
     return 0;
+}
+/* Android's side of the backups, for the tests: $ROMTOOLS_FAKE_APPS is the app list; root commands run through $ROMTOOLS_FAKE_ROOT */
+char *plat_java(const char *what, const char *arg)
+{
+    const char *apps = getenv("ROMTOOLS_FAKE_APPS"), *root = getenv("ROMTOOLS_FAKE_ROOT");
+    if (!strcmp(what, "apps") && apps) { char *b = calloc(1, 20000); FILE *f = fopen(apps, "rb"); if (f) { if (fread(b, 1, 19999, f) == 0) { } fclose(f); } return b; }
+    if (!strcmp(what, "root") && root)
+    {
+        if (!strcmp(arg, "id -u")) { return strdup("0"); }
+        char *cmd = malloc(strlen(root) + strlen(arg) + 40);
+        sprintf(cmd, "%s '%s'", root, arg);
+        if (system(cmd) != 0) { }
+        free(cmd);
+        return strdup("");
+    }
+    return !strcmp(what, "schedule") ? strdup("on") : NULL;
 }
 /* pictures, for the tests: binary PPM (P6), scaled to fit */
 uint32_t *plat_decode_image(const char *path, int maxw, int maxh, int *w, int *h)
@@ -118,6 +135,50 @@ int main(int argc, char **argv)
     engine_scan_library();
     pthread_mutex_unlock(&E.mu);
     wait_idle(); usleep(300000); wait_idle();
+
+    /* the Backups page: "backups" draws it and its dialogs, "bkrun <words>" presses the buttons */
+    if (!strcmp(mode, "backups"))
+    {
+        static const struct { int w; const char *n; } v[2] = { { 1920, "top" }, { 1240, "bottom" } };
+        for (int k = 0; k < 2; k++)
+        {
+            cur = ui_new(); ui_set_screens(cur, 2, k, false);
+            char nm[64];
+            ui_open_page(cur, 5);
+            snprintf(nm, sizeof nm, "bk_%s_page.ppm", v[k].n); shot(v[k].w, 1080, nm);
+            for (int m = 12; m <= 14; m++)
+            {
+                for (int a = 0; a < 3; a++)
+                {
+                    pthread_mutex_lock(&E.mu); ui_debug_open(cur, m, a); pthread_mutex_unlock(&E.mu);
+                    snprintf(nm, sizeof nm, "bk_%s_%d_%d.ppm", v[k].n, m, a); shot(v[k].w, 1080, nm);
+                    ui_key(cur, K_B); shot(v[k].w, 1080, "/dev/null"); ui_key(cur, K_B); shot(v[k].w, 1080, "/dev/null");
+                }
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(mode, "bkrun"))
+    {
+        E.visible = true;
+        for (int i = 0; i < 100 && !g_bk.ready; i++) { usleep(50000); }
+        sleep(2);
+        pthread_mutex_lock(&E.mu);
+        if (!strcmp(argv[3], "auto")) { bk_set_auto(true); }
+        if (!strcmp(argv[3], "off")) { bk_set_off(argv[4], true); }
+        if (!strcmp(argv[3], "now")) { bk_now(argc > 4 ? argv[4] : NULL); }
+        if (!strcmp(argv[3], "restore")) { bk_restore(argv[4], argc > 5 ? atol(argv[5]) : 0); }
+        if (!strcmp(argv[3], "forget")) { bk_forget(argv[4]); }
+        pthread_mutex_unlock(&E.mu);
+        for (int i = 0; i < 300; i++) { usleep(100000); pthread_mutex_lock(&E.mu); bool r = g_bk.running; pthread_mutex_unlock(&E.mu); if (!r && i > 10) { break; } }
+        usleep(700000);
+        pthread_mutex_lock(&E.mu);
+        printf("root %d card %d auto %d last %s saved %d same %d failed %d text %s\n", g_bk.root, g_bk.card, g_bk.automatic, g_bk.last_mode, g_bk.last_saved, g_bk.last_same, g_bk.last_failed, g_bk.last_text);
+        for (int i = 0; i < g_bk.n; i++) { BkApp *a = &g_bk.app[i]; printf("%s|%s|%d|%lld|%d|%d|%s\n", a->pkg, a->name, a->when > 0, a->bytes, a->installed, a->off, a->problem); }
+        for (int i = 0; i < E.log_count; i++) { printf("log %s\n", log_line(i)); }
+        pthread_mutex_unlock(&E.mu);
+        return 0;
+    }
 
     if (!strcmp(mode, "showcase"))
     {

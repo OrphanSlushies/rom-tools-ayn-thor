@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa, padding
 PKG = "com.romtools.thor"
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ATTR = {  # framework attribute resource ids
-    "theme": 0x01010000, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003,
+    "theme": 0x01010000, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "permission": 0x01010006,
     "hasCode": 0x0101000C, "exported": 0x01010010, "launchMode": 0x0101001D,
     "configChanges": 0x0101001F, "value": 0x01010024, "minSdkVersion": 0x0101020C,
     "versionCode": 0x0101021B, "versionName": 0x0101021C, "targetSdkVersion": 0x01010270,
@@ -77,8 +77,10 @@ def manifest(version_name, version_code):
         ("uses-permission", [A("name", T_STR, "android.permission.READ_EXTERNAL_STORAGE")], []),
         ("uses-permission", [A("name", T_STR, "android.permission.WRITE_EXTERNAL_STORAGE")], []),
         ("uses-permission", [A("name", T_STR, "android.permission.INTERNET")], []),   # box art (LaunchBox Games Database)
+        ("uses-permission", [A("name", T_STR, "android.permission.RECEIVE_BOOT_COMPLETED")], []),   # the backup schedule survives a restart
+        ("uses-permission", [A("name", T_STR, "android.permission.QUERY_ALL_PACKAGES")], []),       # names of the apps to back up
         ("application", [A("theme", T_REF, THEME_BLACK_NOTITLE_FULLSCREEN), A("label", T_STR, "ROM Tools"),
-                         A("icon", T_REF, ICON_ID), A("hasCode", T_BOOL, False)], [
+                         A("icon", T_REF, ICON_ID), A("hasCode", T_BOOL, True)], [
             ("activity", [A("theme", T_REF, THEME_BLACK_NOTITLE_FULLSCREEN), A("label", T_STR, "ROM Tools"),
                           A("name", T_STR, "android.app.NativeActivity"), A("exported", T_BOOL, True),
                           A("launchMode", T_DEC, 0), A("configChanges", T_HEX, 0x40003FF0)], [
@@ -88,6 +90,7 @@ def manifest(version_name, version_code):
                     ("category", [A("name", T_STR, "android.intent.category.LAUNCHER")], []),
                 ]),
             ]),
+            ("service", [A("name", T_STR, PKG + ".BackupJob"), A("permission", T_STR, "android.permission.BIND_JOB_SERVICE"), A("exported", T_BOOL, True)], []),
         ]),
     ])
     return axml(tree)
@@ -263,6 +266,11 @@ def sign_v2(body, cd, eocd, key, cert):
     return body + block + cd + new_eocd
 
 
+def dex():
+    """the compiled app/java/BackupJob.java (tools/mkdex.sh)"""
+    return open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "java", "classes.dex"), "rb").read()
+
+
 def main(so, icondir, out, vname, vcode):
     entries = [
         ("AndroidManifest.xml", manifest(vname, int(vcode)), True, 0),
@@ -270,6 +278,7 @@ def main(so, icondir, out, vname, vcode):
         ("res/drawable/icon.xml", adaptive_icon(), True, 0),
         ("res/drawable/icon_bg.png", open(os.path.join(icondir, "icon_bg.png"), "rb").read(), False, 4),
         ("res/drawable/icon_fg.png", open(os.path.join(icondir, "icon_fg.png"), "rb").read(), False, 4),
+        ("classes.dex", dex(), True, 0),
         ("lib/arm64-v8a/libromtools.so", open(so, "rb").read(), False, 16384),
     ]
     body, cd, eocd, cd_off = build_zip(entries)
@@ -287,8 +296,10 @@ MANIFEST_XML = """<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <application android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:label="ROM Tools"
-                 android:icon="@drawable/icon" android:hasCode="false">
+                 android:icon="@drawable/icon" android:hasCode="true">
         <activity android:name="android.app.NativeActivity" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
                   android:label="ROM Tools" android:exported="true" android:launchMode="standard"
                   android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|layoutDirection|fontScale">
@@ -298,6 +309,7 @@ MANIFEST_XML = """<?xml version="1.0" encoding="utf-8"?>
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".BackupJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
     </application>
 </manifest>
 """
@@ -329,6 +341,7 @@ def assemble(base, so, out):
             continue
         stored = i.compress_type == zipfile.ZIP_STORED
         entries.append((i.filename, z.read(i), not stored, 4 if stored else 0))
+    entries.append(("classes.dex", dex(), True, 0))
     entries.append(("lib/arm64-v8a/libromtools.so", open(so, "rb").read(), False, 16384))
     body, cd, eocd, _ = build_zip(entries)
     open(out, "wb").write(body + cd + eocd)

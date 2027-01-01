@@ -54,7 +54,8 @@ struct JNINativeInterface {
     void *slot18;
     jint (*PushLocalFrame)(JNIEnv *, jint);                                         /* 19 */
     jobject (*PopLocalFrame)(JNIEnv *, jobject);                                    /* 20 */
-    void *slots21_22[2];
+    jobject (*NewGlobalRef)(JNIEnv *, jobject);                                     /* 21 */
+    void *slot22;
     void (*DeleteLocalRef)(JNIEnv *, jobject);                                      /* 23 */
     void *slots24_29[6];
     jobject (*NewObjectA)(JNIEnv *, jclass, jmethodID, const jvalue *);              /* 30 */
@@ -79,7 +80,9 @@ struct JNINativeInterface {
     jboolean (*CallStaticBooleanMethodA)(JNIEnv *, jclass, jmethodID, const jvalue *); /* 119 */
     void *slots120_166[47];
     jstring (*NewStringUTF)(JNIEnv *, const char *);                                /* 167 */
-    void *slots168_170[3];
+    void *slot168;
+    const char *(*GetStringUTFChars)(JNIEnv *, jstring, jboolean *);                /* 169 */
+    void (*ReleaseStringUTFChars)(JNIEnv *, jstring, const char *);                 /* 170 */
     jint (*GetArrayLength)(JNIEnv *, jobject);                                      /* 171 */
     void *slot172;
     jobject (*GetObjectArrayElement)(JNIEnv *, jobject, jint);                      /* 173 */
@@ -185,6 +188,9 @@ _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallVoidMethodA) ==
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, GetStaticMethodID) == 113 * 8, "jni 113");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallStaticBooleanMethodA) == 119 * 8, "jni 119");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, NewStringUTF) == 167 * 8, "jni 167");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, NewGlobalRef) == 21 * 8, "jni 21");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, GetStringUTFChars) == 169 * 8, "jni 169");
+_Static_assert(__builtin_offsetof(struct JNINativeInterface, ReleaseStringUTFChars) == 170 * 8, "jni 170");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, ExceptionCheck) == 228 * 8, "jni 228");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallBooleanMethodA) == 39 * 8, "jni 39");
 _Static_assert(__builtin_offsetof(struct JNINativeInterface, CallIntMethodA) == 51 * 8, "jni 51");
@@ -466,6 +472,57 @@ static jmethodID method(JNIEnv *env, jclass c, const char *name, const char *sig
     if (!c) { return NULL; }
     jmethodID m = is_static ? (*env)->GetStaticMethodID(env, c, name, sig) : (*env)->GetMethodID(env, c, name, sig);
     return jni_ok(env) ? m : NULL;
+}
+
+/* the app's one Java class (app/java/BackupJob.java), found once through the activity's class loader */
+static jclass g_jobc;
+static jobject g_appctx;
+static void find_java(ANativeActivity *a)
+{
+    JNIEnv *env = a->env;
+    if (g_jobc || (*env)->PushLocalFrame(env, 16) != 0) { return; }
+    jvalue v;
+    jclass cc = (*env)->FindClass(env, "android/content/Context");
+    if (!jni_ok(env)) { cc = NULL; }
+    jmethodID gl = method(env, cc, "getClassLoader", "()Ljava/lang/ClassLoader;", false);
+    jmethodID ga = method(env, cc, "getApplicationContext", "()Landroid/content/Context;", false);
+    jclass lc = (*env)->FindClass(env, "java/lang/ClassLoader");
+    if (!jni_ok(env)) { lc = NULL; }
+    jmethodID load = method(env, lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", false);
+    if (gl && ga && load)
+    {
+        jobject cl = (*env)->CallObjectMethodA(env, a->clazz, gl, NULL);
+        bool ok = jni_ok(env) && cl;
+        jobject app = ok ? (*env)->CallObjectMethodA(env, a->clazz, ga, NULL) : NULL;
+        ok = jni_ok(env) && app;
+        v.l = (*env)->NewStringUTF(env, PKG ".BackupJob");
+        jobject c = ok ? (*env)->CallObjectMethodA(env, cl, load, &v) : NULL;
+        if (jni_ok(env) && c) { g_appctx = (*env)->NewGlobalRef(env, app); g_jobc = (*env)->NewGlobalRef(env, c); }
+    }
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+/* backup.c: see BackupJob.call. The answer is malloc'ed; NULL when it did not work */
+char *plat_java(const char *what, const char *arg)
+{
+    JNIEnv *env = thread_env();
+    if (!env || !g_jobc || (*env)->PushLocalFrame(env, 16) != 0) { return NULL; }
+    char *out = NULL;
+    jmethodID m = method(env, g_jobc, "call", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", true);
+    if (m)
+    {
+        jvalue v[3];
+        v[0].l = g_appctx; v[1].l = (*env)->NewStringUTF(env, what); v[2].l = (*env)->NewStringUTF(env, arg);
+        jobject r = (*env)->CallStaticObjectMethodA(env, g_jobc, m, v);
+        if (jni_ok(env) && r)
+        {
+            const char *s = (*env)->GetStringUTFChars(env, r, NULL);
+            if (s) { out = strdup(s); (*env)->ReleaseStringUTFChars(env, r, s); }
+            jni_ok(env);
+        }
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return out;
 }
 
 int plat_fetch(const char *url, const char *dest, void (*progress)(long long, long long))
@@ -1187,6 +1244,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
             ALooper_addFd(ALooper_forThread(), g_timer, 3, ALOOPER_EVENT_INPUT, on_timer, NULL);
         }
         E.notify = notify_from_worker;
+        stage("create: backup class");
+        find_java(a);
         stage("create: engine");
         engine_start(g_dir);
         LOG("started%s", g_safe ? " (safe mode)" : "");

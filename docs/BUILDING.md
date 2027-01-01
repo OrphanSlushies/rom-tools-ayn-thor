@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-ROM Tools is written in C as a native Android app (one native library, no Java). It builds on Linux with `clang`, `ld.lld`, `llvm-strip`, a C compiler with AddressSanitizer for the tests (gcc works), and Python 3 with Pillow, fontTools and cryptography. The Inter font comes from the `fonts-inter` package.
+ROM Tools is written in C as a native Android app (one native library). Its only Java is one small class, `app/java/BackupJob.java`, because Android starts scheduled work through a class. The compiled `app/java/classes.dex` is in the repository; run `tools/mkdex.sh` after changing the `.java` file. The backup itself is a shell script, `app/thor-backup.sh`, built into the library. It builds on Linux with `clang`, `ld.lld`, `llvm-strip`, a C compiler with AddressSanitizer for the tests (gcc works), and Python 3 with Pillow, fontTools and cryptography. The Inter font comes from the `fonts-inter` package.
 
 ```
 ./build_android.sh     # runs ./test.sh, then builds build/rom-tools-android-v<version>.apk
@@ -25,6 +25,7 @@ ROM Tools is written in C as a native Android app (one native library, no Java).
 - the CHD reader against chdman's files (CD with several codecs, DVD, GD-ROM), byte for byte with the source disc
 - the whole app on a mock Thor (Download folder, internal storage, SD card): every real download recognized from its contents, sorting, the free-space check, the move journal and undo, crash recovery, the saved archive checks, and every screen rendered
 - the Library's folder browser and delete: folder sizes, and that delete refuses the storage roots, the `Android`, Download and ROM folders, links and anything outside storage
+- backups: `test/test_backup.py` runs the real script on a stand-in Thor (skipped without root, `mksh` and `toybox`; toybox 0.8.6 is the Thor's version, set `TOYBOX` to its path)
 - box art: reading a LaunchBox game list, matching names, and making and reusing the small saved covers (with a stand-in network).
 
 `test/mkreal.py` remakes the real-file test set (needs `rar`, `7z`, `chdman` and `genisoimage`). The README images come from `build/host <folder> showcase` and `showcase18` (with `test/mkshowcase.py` and `test/mkshowcase18.py` data), rendered once in each style (`GLASS=1` for Glass) and put together by `test/mkpromo.py`.
