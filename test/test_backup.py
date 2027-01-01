@@ -86,7 +86,9 @@ case "${0##*/} $1" in
   "am force-stop") for a; do last=$a; done; . $ST/apps/$last; for q in $R/proc/[0-9]*; do [ "$(stat -c %%u $q 2>/dev/null)" = "$UIDN" ] && kill -9 ${q##*/}; done; rm -f $ST/none ;;
   "settings list") cat $ST/settings-$2 2>/dev/null ;;
   "settings get") v=$(sed -n "s/^$3=//p" $ST/settings-$2); echo "${v:-null}" ;;
-  "settings put") grep -v "^$3=" $ST/settings-$2 > $ST/settings.tmp; echo "$3=$4" >> $ST/settings.tmp; mv $ST/settings.tmp $ST/settings-$2 ;;
+  "settings put") grep -v "^$3=" $ST/settings-$2 > $ST/settings.tmp; echo "$3=$4" >> $ST/settings.tmp; mv $ST/settings.tmp $ST/settings-$2
+    # like the Thor: a new performance mode picks its own fan mode a moment later
+    [ "$3" != performance_mode ] || (sleep 0.7; sed 's/^fan_mode=.*/fan_mode=1/' $ST/settings-system > $ST/settings.fan; cat $ST/settings.fan > $ST/settings-system) > /dev/null 2>&1 & ;;
   "getprop persist.sys.timezone") echo America/New_York ;;
   "dumpsys deviceidle") echo "system,com.android.shell,2000"; echo "user,org.game.two,10102" ;;
   "cmd package") [ "$2" = resolve-activity ] && { echo "priority=0"; echo "org.game.two/.Home"; } ;;
@@ -167,13 +169,13 @@ def setup():
     put(R + "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml", '<?xml version="1.0"?>\n<WifiConfigStoreData>\n<NetworkList>\n'
         + net("&quot;Bob&apos;s &amp; Net | 5G&quot;", "&quot;p$a`s\\s &lt;1&gt; | -x&quot;", [(2, "false"), (4, "true")]) + net("&quot;Cafe&quot;", "", [(0, "false"), (6, "true")])
         + net("c3a9", "&quot;hexname1&quot;", [(4, "false")], "hidden") + net("&quot;Work&quot;", "", [(3, "false")]) + "</NetworkList>\n</WifiConfigStoreData>\n", 1010)
-    put(ST + "/settings-system", "fan_mode=4\njoystick_light_enabled=1,1\nboot_thing=7\nscreen_brightness=57\nbad_key=a=b\n")
+    put(ST + "/settings-system", "fan_mode=4\njoystick_light_enabled=1,1\nboot_thing=7\nperformance_mode=2\nscreen_brightness=57\nbad_key=a=b\n")
     put(ST + "/settings-secure", "android_id=abc\nnavigation_mode=2\nui_night_mode=2\nenabled_accessibility_services=org.game.two/.Svc:com.not.there/.Svc\ndefault_input_method=org.game.two/.Ime\nenabled_input_methods=org.game.two/.Ime;1:com.not.there/.Ime\n")
     put(ST + "/settings-global", "side_button=1\nadb_enabled=1\nwifi_on=0\nboot_count=9\n")
     app("com.odin.mapping", 1000, 3, system=True)
-    put(R + "/data/data/com.odin.mapping/shared_prefs/map.xml", b"<buttons/>", 1000)
-    put(R + "/data/data/com.odin.mapping/databases/m.db", b"db1", 1000)
-    put(R + "/data/data/com.odin.mapping/keep/k", b"k", 1000)
+    put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml", b"<buttons/>", 1000)
+    put(R + "/data/user_de/0/com.odin.mapping/databases/m.db", b"db1", 1000)
+    put(R + "/data/user_de/0/com.odin.mapping/keep/k", b"k", 1000)
     # saves in shared storage
     I = R + "/data/media/0"
     put(I + "/RetroArch/saves/mGBA/Zelda.srm", b"srm1", 1023, 0o660)
@@ -332,8 +334,8 @@ try:
     print("== Wi-Fi and settings")
     yt = A + "romtools.system/sys.tar"
     def member(n): return subprocess.check_output(["tar", "-xOf", yt, n], text=True)
-    check("the tar holds the networks, the settings and AYN's button setup", "./ayn/com.odin.mapping/databases/m.db" in subprocess.check_output(["tar", "-tf", yt], text=True) and len(member("./wifi.txt").splitlines()) == 4)
-    check("only listed settings are kept for putting back", member("./system.txt") == "fan_mode=4\njoystick_light_enabled=1,1\nscreen_brightness=57\n" and member("./global.txt") == "side_button=1\n" and "android_id" not in member("./secure.txt"), member("./system.txt"))
+    check("the tar holds the networks, the settings and AYN's button setup", "./ayn/com.odin.mapping/de/databases/m.db" in subprocess.check_output(["tar", "-tf", yt], text=True) and len(member("./wifi.txt").splitlines()) == 4)
+    check("only listed settings are kept for putting back", member("./system.txt") == "fan_mode=4\njoystick_light_enabled=1,1\nperformance_mode=2\nscreen_brightness=57\n" and member("./global.txt") == "side_button=1\n" and "android_id" not in member("./secure.txt"), member("./system.txt"))
     check("no password stays in the app's folder", not os.path.exists(B + "/work/sys") and not os.path.exists(B + "/work/put"))
     put(ST + "/settings-global", get(ST + "/settings-global").replace("boot_count=9", "boot_count=10"))
     t0 = os.stat(yt).st_mtime
@@ -341,11 +343,25 @@ try:
     check("a counter that changed is no reason to copy again", os.stat(yt).st_mtime == t0 and val("last", "same") == "1", get(B + "/last"))
     def reset_settings():
         put(ST + "/settings-system", "fan_mode=1\nscreen_brightness=200\n"); put(ST + "/settings-secure", "android_id=new\nenabled_accessibility_services=com.other/.S\n"); put(ST + "/settings-global", "wifi_on=0\n")
-        put(R + "/data/data/com.odin.mapping/shared_prefs/map.xml", b"<new/>", 1000); put(R + "/data/data/com.odin.mapping/shared_prefs/extra.xml", b"x", 1000)
+        put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml", b"<new/>", 1000); put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/extra.xml", b"x", 1000)
         for f in ("nets", "calls"):
             os.path.exists(ST + "/" + f) and os.unlink(ST + "/" + f)
     reset_settings()
+    # AYN's app keeps running when it is asked to close, and writes what it remembers; another system program is not ours
+    def prog(name, code):
+        q = subprocess.Popen([name, "-c", code], executable=sys.executable, user=1000, group=1000)
+        put(R + "/proc/%d/cmdline" % q.pid, (name + "\0-c\0").encode(), 1000, 0o644)
+        os.chown(R + "/proc/%d" % q.pid, 1000, 1000)
+        return q
+    stub = prog("com.odin.mapping", "import time\nwhile 1:\n  time.sleep(.02)\n  try: open(%r,'w').write('<memory/>')\n  except OSError: pass" % (R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml"))
+    other = prog("system_server", "import time\nwhile 1: time.sleep(.05)")
     run("restore", "romtools.system")
+    check("AYN's app is ended before it can write its old setup back", stub.poll() is not None and get(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml") == "<buttons/>")
+    check("other system programs run on", other.poll() is None and state(other) != "T")
+    if stub.poll() is None:
+        stub.kill()
+    other.kill(); stub.wait(); other.wait()
+    shutil.rmtree(R + "/proc/%d" % stub.pid); shutil.rmtree(R + "/proc/%d" % other.pid)
     check("settings come back", "fan_mode=4" in get(ST + "/settings-system") and "screen_brightness=57" in get(ST + "/settings-system") and "side_button=1" in get(ST + "/settings-global"), get(B + "/last"))
     check("ids and debugging switches do not", "android_id=new" in get(ST + "/settings-secure") and "adb_enabled" not in get(ST + "/settings-global") and "boot" not in get(ST + "/settings-global") + get(ST + "/settings-system"))
     check("accessibility: added to what is on, only for apps that are there", "enabled_accessibility_services=com.other/.S:org.game.two/.Svc\n" in get(ST + "/settings-secure"), get(ST + "/settings-secure"))
@@ -355,7 +371,7 @@ try:
     calls = get(ST + "/calls")
     check("Wi-Fi is switched off again when it was off", "cmd wifi set-wifi-enabled disabled" in calls)
     check("home app, keyboard, time zone, gestures, dark mode, battery", all(x in calls for x in ("cmd package set-home-activity org.game.two/.Home", "ime enable org.game.two/.Ime", "ime set org.game.two/.Ime", "cmd alarm set-timezone America/New_York", "navbar.gestural", "cmd uimode night yes", "deviceidle whitelist +org.game.two")) and "ime enable com.not.there" not in calls, calls)
-    M = R + "/data/data/com.odin.mapping"
+    M = R + "/data/user_de/0/com.odin.mapping"
     check("button setup is back, with owner, and other data stays", get(M + "/shared_prefs/map.xml") == "<buttons/>" and not os.path.exists(M + "/shared_prefs/extra.xml") and get(M + "/keep/k") == "k" and os.stat(M + "/shared_prefs/map.xml").st_uid == 1000 and sorted(os.listdir(M)) == ["databases", "keep", "shared_prefs"], os.listdir(M))
     o = os.listdir(STORE + "/Older/romtools.system")
     check("the settings from before the restore are kept", len(o) == 1 and "fan_mode=1" in subprocess.check_output(["tar", "-xOf", STORE + "/Older/romtools.system/" + o[0] + "/sys.tar", "./system.txt"], text=True))
@@ -396,7 +412,7 @@ try:
     check("the settings come last", c.rindex("pm install") < c.index("settings put"))
     for g in ("org.fire.fox",):
         run("forget", g); os.unlink(ST + "/apps/" + g); shutil.rmtree(R + "/data/data/" + g); shutil.rmtree(R + "/data/user_de/0/" + g)
-    os.unlink(ST + "/apps/com.odin.mapping"); shutil.rmtree(M)
+    os.unlink(ST + "/apps/com.odin.mapping"); shutil.rmtree(M); shutil.rmtree(R + "/data/data/com.odin.mapping")
     run("now")
 
     print("== interruptions and refusals")

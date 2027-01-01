@@ -2,7 +2,7 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
-## 1.11.0: Wi-Fi, settings and Restore all
+## 1.11.1: Wi-Fi, settings and Restore all
 
 - **Wi-Fi and Thor settings are backed up too:** Wi-Fi networks with their passwords, screen, sound, fan, joystick light and button settings, AYN's button profiles, and your home app, keyboard, accessibility, battery and overlay choices. They show on the Backups page as "Wi-Fi and Thor settings".
 - **Restore all:** one button puts everything back. "Only apps that are missing" leaves the rest of the Thor alone; "Everything" is for a Thor that was reset. What is set now is kept as an older version first. Restart the Thor afterwards.

@@ -322,6 +322,16 @@ wifi_list() {   # the saved networks, one per line: type, hidden, joins by itsel
       /^\/WifiConfiguration>/ { on = 0; if (ssid != "") printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", type, hid, join, met, mac, ssid, psk }' $f
   done | LC_ALL=C sort -u
 }
+# AYN's apps keep their data in the part that can be read before the Thor is unlocked (de); other versions may use ce
+ayn_dir() { if [ $1 = de ]; then echo $X/data/user_de/0/$2; else echo $X/data/data/$2; fi; }
+ayn_items() { ls -A "$1" 2>/dev/null | grep -v -x -e cache -e code_cache -e lib -e '\.romtools-.*'; }
+ayn_pids() {    # $1 app, $2 its user: its running programs. Many system programs share that user, so the name decides
+  local q n
+  for q in $(uid_pids $2); do
+    n=$(cat $X/proc/$q/cmdline 2>/dev/null | tr '\000' '\n' | head -n 1)
+    case $n in "$1"|"$1":*) echo $q ;; esac
+  done
+}
 sys_info() {    # makes $W/sys, the folder that is backed up
   local t k p d n
   rm -rf "${W:?}/sys"; mkdir -p $W/sys/look-up || return
@@ -339,12 +349,15 @@ sys_info() {    # makes $W/sys, the folder that is backed up
     dumpsys deviceidle whitelist 2>/dev/null | tr -d '\r' | awk -F , '$1 == "user" { print "nolimit=" $2 }' | LC_ALL=C sort
   } > $W/sys/apps.txt
   for p in $AYN; do
-    d=$X/data/data/$p
-    [ -d $d ] && [ "$(du -sk $d 2>/dev/null | cut -f 1)" -lt 51200 ] || continue
-    dump $p || continue
-    mkdir -p $W/sys/ayn/$p
-    field versionName > $W/sys/ayn/$p/version
-    for n in shared_prefs databases files; do [ -d $d/$n ] && cp -R $d/$n $W/sys/ayn/$p/ 2>/dev/null; done
+    for k in ce de; do
+      d=$(ayn_dir $k $p)
+      [ -d $d ] && [ -n "$(ayn_items $d)" ] || continue
+      mkdir -p $W/sys/ayn/$p/$k
+      ayn_items $d | while IFS= read -r n; do cp -a "$d/$n" $W/sys/ayn/$p/$k/ 2>/dev/null; done
+      [ "$(du -sk $W/sys/ayn/$p/$k 2>/dev/null | cut -f 1)" -lt 51200 ] || rm -rf "${W:?}/sys/ayn/${p:?}/${k:?}"      # no setup is that big
+    done
+    [ -d $W/sys/ayn/$p ] || continue
+    dump $p && field versionName > $W/sys/ayn/$p/version || rm -rf "${W:?}/sys/ayn/${p:?}"
   done
   # what counts as a change: the content, but not the long lists that are only there to look things up in
   ( cd $W/sys && find . -type f ! -path './look-up/*' ! -name '*-journal' ! -name '*-shm' | LC_ALL=C sort > $W/names
@@ -397,33 +410,56 @@ put_wifi() {    # $1 wifi.txt
   [ $bad = 0 ] || note "$bad Wi-Fi network(s) have to be set up by hand"
 }
 put_ayn() {     # $1 folder with one folder per AYN app
-  local p d n u g l old new
+  local p d n u g l k q old new pids bad
   for p in $AYN; do
-    [ -d "$1/$p" ] || continue
-    d=$X/data/data/$p
-    [ -d $d ] && dump $p || continue
+    [ -d "$1/$p/ce" ] || [ -d "$1/$p/de" ] || continue
+    dump $p || continue
     if [ "$(field versionName)" != "$(cat "$1/$p/version")" ]; then note "${p##*.} kept as it is, because its version differs from the backup"; continue; fi
-    u=$(stat -c %u $d); g=$(stat -c %g $d); l=$(label_of $d); old=$d/.romtools-old; new=$d/.romtools-new
-    # left by a run that was cut off: the files it had set aside come first
-    if [ -d $old ]; then
-      for n in shared_prefs databases files; do [ -d $old/$n ] || continue; rm -rf "${d:?}/${n:?}"; mv $old/$n $d/; done
-      rm -rf "${old:?}"
-    fi
-    rm -rf "${new:?}"; mkdir $new || continue
-    if ! cp -R "$1/$p/." $new/ 2>/dev/null; then rm -rf "${new:?}"; note "${p##*.} could not be put back"; continue; fi
-    rm -f $new/version
-    chown -R $u:$g $new; chmod -R u+rwX,g+rwX,o-rwx $new
-    [ -z "$l" ] || chcon -hR "$l" $new 2>/dev/null
-    am force-stop $p > /dev/null 2>&1 < /dev/null
-    mkdir $old
-    for n in shared_prefs databases files; do
-      [ -d $new/$n ] || continue
-      if [ -d $d/$n ]; then mv $d/$n $old/ || { note "${p##*.} could not be put back"; continue; }; fi
-      mv $new/$n $d/
+    pids=; bad=
+    for k in ce de; do
+      d=$(ayn_dir $k $p)
+      [ -d $d ] && [ -d "$1/$p/$k" ] || continue
+      u=$(stat -c %u $d); g=$(stat -c %g $d); l=$(label_of $d); old=$d/.romtools-old; new=$d/.romtools-new
+      # left by a run that was cut off: the files it had set aside come first
+      if [ -d $old ]; then
+        ls -A $old | while IFS= read -r n; do rm -rf "${d:?}/${n:?}"; mv "$old/$n" $d/; done
+        rm -rf "${old:?}"
+      fi
+      rm -rf "${new:?}"; mkdir $new || { bad=1; continue; }
+      if ! cp -a "$1/$p/$k/." $new/ 2>/dev/null; then rm -rf "${new:?}"; bad=1; continue; fi
+      chown -R $u:$g $new
+      [ -z "$l" ] || chcon -hR "$l" $new 2>/dev/null
+      # Android does not close these apps when asked ("force-stop" leaves them running), and they would write what they
+      # remember over the files. So they stand still during the swap, and then end without a chance to write.
+      for q in $(ayn_pids $p $u); do kill -STOP $q 2>/dev/null; pids="$pids $q"; done
+      mkdir $old
+      ls -A $new > $W/names
+      while IFS= read -r n <&6; do
+        if [ -e "$d/$n" ] && ! mv "$d/$n" $old/; then bad=1; continue; fi
+        mv "$new/$n" $d/ || { bad=1; [ ! -e "$old/$n" ] || mv "$old/$n" $d/; }
+      done 6< $W/names
+      rm -rf "${old:?}" "${new:?}"
     done
-    am force-stop $p > /dev/null 2>&1 < /dev/null      # it may have started again and read half of it
-    rm -rf "${old:?}" "${new:?}"
+    for q in $pids; do kill -KILL $q 2>/dev/null; done      # Android starts them again by itself
+    [ -z "$bad" ] || note "${p##*.} could not be put back completely"
   done
+}
+settle() {      # $1 folder with system.txt ...: some settings change others (the performance mode picks a fan mode), so look again
+  local t v k try off now
+  for try in 1 2 3; do
+    sleep 2; off=0
+    for t in system secure global; do
+      while IFS= read -r v <&5; do
+        k=${v%%=*}; v=${v#*=}
+        case $k in ''|*[!A-Za-z0-9_.]*) continue ;; esac
+        eval "now=\$KEEP_$t"; case " $(echo $now) " in *" $k "*) ;; *) continue ;; esac
+        [ "$(settings get $t $k 2>/dev/null < /dev/null | tr -d '\r')" = "$v" ] && continue
+        off=$((off + 1)); settings put $t $k "$v" > /dev/null 2>&1 < /dev/null
+      done 5< "$1/$t.txt"
+    done
+    [ $off != 0 ] || return 0
+  done
+  note "$off setting(s) did not stay as in the backup"
 }
 restore_system() {   # $1 backup folder; what is set now is kept as an older backup first
   local now rc t k v
@@ -465,6 +501,7 @@ restore_system() {   # $1 backup folder; what is set now is kept as an older bac
   # last, when the keyboards are switched on
   v=$(sed -n 's/^default_input_method=//p' $W/put/apps.txt); [ -n "$v" ] && has_app "${v%%/*}" && ime set "$v" > /dev/null 2>&1 < /dev/null
   put_wifi $W/put/wifi.txt
+  settle $W/put
   rm -rf "${W:?}/put" "${W:?}/sys"      # the passwords do not stay in the app's folder
   MSG=$NOTE
   return 0
