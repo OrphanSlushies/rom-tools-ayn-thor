@@ -69,17 +69,30 @@ case "${0##*/} $1" in
     chown $UIDN:$UIDN $R/data/data/$P $R/data/user_de/0/$P; chmod 700 $R/data/data/$P
     printf 'UIDN=%%s\nCODE=%%s\nSIG=%%s\nAPKS=/data/app/new/base.apk\n' $UIDN $CODE $SIG > $ST/apps/$P; echo Success ;;
   "pm grant") ;;
+  "pm install-create") echo "Success: created install session [5]" ;;
+  "pm install-write") for a; do last=$a; done; [ -f "$last" ] && mkdir -p $R/data/app/new && cp "$last" $R/data/app/new/$5 && echo Success ;;
+  "pm install-commit") . $ST/installable; mkdir -p $R/data/data/$P $R/data/user_de/0/$P; chown $UIDN:$UIDN $R/data/data/$P $R/data/user_de/0/$P; chmod 700 $R/data/data/$P
+    printf "UIDN=%%s\nCODE=%%s\nSIG=%%s\nAPKS='/data/app/new/base.apk /data/app/new/split_config.arm64_v8a.apk'\n" $UIDN $CODE $SIG > $ST/apps/$P; echo Success ;;
   "dumpsys power") echo "  mWakefulness=$(cat $ST/wake)" ;;
   "dumpsys battery") echo "  AC powered: $(cat $ST/power)" ;;
   "dumpsys audio") cat $ST/audio 2>/dev/null ;;
   "dumpsys activity") [ -f $ST/fgs-$3 ] && echo "    isForeground=true foregroundId=1" ;;
   "dumpsys package") f=$ST/apps/$2; [ -f $f ] || exit 0; . $f
-    echo "Packages:"; echo "  Package [$2] (abc):"; echo "    userId=$UIDN"; echo "    versionCode=$CODE minSdk=30 targetSdk=33"; echo "    versionName=1.$CODE"
+    echo "Packages:"; echo "  Package [$2] (abc):"; echo "    userId=$UIDN"; [ -z "$SHARED" ] || echo "    sharedUser=SharedUserSetting{1 $SHARED/$UIDN}"; echo "    versionCode=$CODE minSdk=30 targetSdk=33"; echo "    versionName=1.$CODE"
     echo "    signatures=PackageSignatures{aa version:3, signatures:[$SIG], past signatures:[]}"
     echo "    installerPackageName=com.store.app"; echo "    User 0: ceDataInode=1 installed=true"; echo "      runtime permissions:"
     echo "        android.permission.CAMERA: granted=true, flags=[ ]"; echo "        android.permission.RECORD_AUDIO: granted=false, flags=[ ]"
     echo; echo "Queries:" ;;
   "am force-stop") for a; do last=$a; done; . $ST/apps/$last; for q in $R/proc/[0-9]*; do [ "$(stat -c %%u $q 2>/dev/null)" = "$UIDN" ] && kill -9 ${q##*/}; done; rm -f $ST/none ;;
+  "settings list") cat $ST/settings-$2 2>/dev/null ;;
+  "settings get") v=$(sed -n "s/^$3=//p" $ST/settings-$2); echo "${v:-null}" ;;
+  "settings put") grep -v "^$3=" $ST/settings-$2 > $ST/settings.tmp; echo "$3=$4" >> $ST/settings.tmp; mv $ST/settings.tmp $ST/settings-$2
+    # like the Thor: a new performance mode picks its own fan mode a moment later
+    [ "$3" != performance_mode ] || (sleep 0.7; sed 's/^fan_mode=.*/fan_mode=1/' $ST/settings-system > $ST/settings.fan; cat $ST/settings.fan > $ST/settings-system) > /dev/null 2>&1 & ;;
+  "getprop persist.sys.timezone") echo America/New_York ;;
+  "dumpsys deviceidle") echo "system,com.android.shell,2000"; echo "user,org.game.two,10102" ;;
+  "cmd package") [ "$2" = resolve-activity ] && { echo "priority=0"; echo "org.game.two/.Home"; } ;;
+  "cmd wifi") [ "$2" = add-network ] || exit 0; shift 2; for a; do printf '<%%s>' "$a"; done >> $ST/nets; echo >> $ST/nets; case $1 in Refused) echo "Save failed" ;; *) echo "Save successful" ;; esac ;;
   "cmd appops") [ "$2" = get ] && [ "$4" = MANAGE_EXTERNAL_STORAGE ] && echo "Uid mode: MANAGE_EXTERNAL_STORAGE: allow" ;;
 esac
 exit 0
@@ -90,7 +103,7 @@ def app(pkg, uid, code=1, sig="s1", system=False, apks=None, shared=False):
     apks = apks or ["/data/app/%s/base.apk" % pkg]
     for a in apks:
         put(R + a, ("installer of %s %s %d" % (pkg, a, code)).encode() * 1000, 1000, 0o644)
-    put(ST + "/apps/" + pkg, "UIDN=%d\nCODE=%d\nSIG=%s\nAPKS='%s'\nSYSTEM=%s\n" % (uid, code, sig, " ".join(apks), "1" if system else ""))
+    put(ST + "/apps/" + pkg, "UIDN=%d\nCODE=%d\nSIG=%s\nAPKS='%s'\nSYSTEM=%s\nSHARED=%s\n" % (uid, code, sig, " ".join(apks), "1" if system else "", shared or ""))
     for d in ("/data/data/", "/data/user_de/0/"):
         os.makedirs(R + d + pkg, exist_ok=True)
         os.chown(R + d + pkg, uid, uid)
@@ -113,7 +126,7 @@ def setup():
             os.unlink(BIN + "/" + t)
     os.symlink(shutil.which("original-awk") or shutil.which("mawk") or shutil.which("awk"), BIN + "/awk")
     os.symlink(MKSH, BIN + "/sh")
-    for t in ("pm", "dumpsys", "am", "cmd", "chcon"):
+    for t in ("pm", "dumpsys", "am", "cmd", "chcon", "settings", "ime", "getprop"):
         if os.path.lexists(BIN + "/" + t):
             os.unlink(BIN + "/" + t)
         put(BIN + "/" + t, FAKE % {"ST": ST, "R": R}, mode=0o755)
@@ -147,6 +160,22 @@ def setup():
     put(R + "/data/media/0/Android/obb/org.game.one/cache/main.obb", b"o" * 70000, 10101)
     app("org.game.two", 10102, 1)
     put(R + "/data/data/org.game.two/shared_prefs/p.xml", b"<a/>", 10102)
+    # Wi-Fi and settings
+    def net(ssid, psk, types, extra=""):
+        sp = "".join('<SecurityParams>\n<int name="SecurityType" value="%d" />\n<boolean name="SaeIsH2eOnlyMode" value="false" />\n<boolean name="IsAddedByAutoUpgrade" value="%s" />\n</SecurityParams>\n' % t for t in types)
+        return ('<Network>\n<WifiConfiguration>\n<string name="ConfigKey">x</string>\n<string name="SSID">%s</string>\n%s<boolean name="HiddenSSID" value="%s" />\n<int name="MeteredOverride" value="0" />\n'
+                '<int name="MacRandomizationSetting" value="3" />\n<boolean name="AutoJoinEnabled" value="true" />\n<SecurityParamsList>\n%s</SecurityParamsList>\n</WifiConfiguration>\n'
+                '<NetworkStatus>\n<string name="SelectionStatus">x</string>\n</NetworkStatus>\n</Network>\n') % (ssid, '<string name="PreSharedKey">%s</string>\n' % psk if psk else '<null name="PreSharedKey" />\n', "true" if extra == "hidden" else "false", sp)
+    put(R + "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml", '<?xml version="1.0"?>\n<WifiConfigStoreData>\n<NetworkList>\n'
+        + net("&quot;Bob&apos;s &amp; Net | 5G&quot;", "&quot;p$a`s\\s &lt;1&gt; | -x&quot;", [(2, "false"), (4, "true")]) + net("&quot;Cafe&quot;", "", [(0, "false"), (6, "true")])
+        + net("c3a9", "&quot;hexname1&quot;", [(4, "false")], "hidden") + net("&quot;Work&quot;", "", [(3, "false")]) + "</NetworkList>\n</WifiConfigStoreData>\n", 1010)
+    put(ST + "/settings-system", "fan_mode=4\njoystick_light_enabled=1,1\nboot_thing=7\nperformance_mode=2\nscreen_brightness=57\nbad_key=a=b\n")
+    put(ST + "/settings-secure", "android_id=abc\nnavigation_mode=2\nui_night_mode=2\nenabled_accessibility_services=org.game.two/.Svc:com.not.there/.Svc\ndefault_input_method=org.game.two/.Ime\nenabled_input_methods=org.game.two/.Ime;1:com.not.there/.Ime\n")
+    put(ST + "/settings-global", "side_button=1\nadb_enabled=1\nwifi_on=0\nboot_count=9\n")
+    app("com.odin.mapping", 1000, 3, system=True)
+    put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml", b"<buttons/>", 1000)
+    put(R + "/data/user_de/0/com.odin.mapping/databases/m.db", b"db1", 1000)
+    put(R + "/data/user_de/0/com.odin.mapping/keep/k", b"k", 1000)
     # saves in shared storage
     I = R + "/data/media/0"
     put(I + "/RetroArch/saves/mGBA/Zelda.srm", b"srm1", 1023, 0o660)
@@ -210,8 +239,8 @@ try:
     put(ST + "/power", "true")
     run("auto")
     A = STORE + "/Apps/"
-    check("both games and the shared saves are backed up", sorted(os.listdir(A)) == ["org.game.one", "org.game.two", "romtools.saves"], sorted(os.listdir(A)))
-    check("result is reported", (val("last", "saved"), val("last", "failed"), val("last", "why")) == ("3", "0", "done"), get(B + "/last") + get(B + "/problems"))
+    check("both games, the shared saves and the settings are backed up", sorted(os.listdir(A)) == ["org.game.one", "org.game.two", "romtools.saves", "romtools.system"], sorted(os.listdir(A)))
+    check("result is reported", (val("last", "saved"), val("last", "failed"), val("last", "why")) == ("4", "0", "done"), get(B + "/last") + get(B + "/problems"))
     check("the app can read the reports", os.stat(B + "/last").st_uid == 10050 and os.stat(B + "/list").st_uid == 10050)
     check("list names them with size and version", "app org.game.one|" in get(B + "/list") and "|1.5|" in get(B + "/list"), get(B + "/list"))
     check("both installer files are kept", os.path.exists(A + "org.game.one/base.apk") and os.path.exists(A + "org.game.one/split_config.arm64_v8a.apk"))
@@ -225,9 +254,9 @@ try:
     check("nothing is locked", not os.path.exists(B + "/work/lock"))
     t0 = os.stat(A + "org.game.one/app.txt").st_mtime
     run("auto")
-    check("no second full run within 6 hours", val("last", "saved") == "3")
+    check("no second full run within 6 hours", val("last", "saved") == "4")
     run("now")
-    check("unchanged apps are not copied again", (val("last", "saved"), val("last", "same")) == ("0", "3") and os.stat(A + "org.game.one/app.txt").st_mtime == t0, get(B + "/last"))
+    check("unchanged apps are not copied again", (val("last", "saved"), val("last", "same")) == ("0", "4") and os.stat(A + "org.game.one/app.txt").st_mtime == t0, get(B + "/last"))
 
     print("== changes and older versions")
     D = R + "/data/data/org.game.one"
@@ -235,7 +264,7 @@ try:
     time.sleep(1.1)
     put(D + "/files/save.dat", os.urandom(310000), 10101)
     run("now")
-    check("only the changed app is copied", (val("last", "saved"), val("last", "same")) == ("1", "2"), get(B + "/last"))
+    check("only the changed app is copied", (val("last", "saved"), val("last", "same")) == ("1", "3"), get(B + "/last"))
     old = os.listdir(STORE + "/Older/org.game.one")
     check("the earlier version is kept", len(old) == 1, old)
     v2 = tree(D)
@@ -301,6 +330,90 @@ try:
     check("shared saves come back", get(s1) == "srm1" and get(CARD + "/ROMs/nds/Game Saves/Mario Kart.sav") == "nds" and os.stat(s1).st_uid == 1023, get(B + "/last"))
     o = os.listdir(STORE + "/Older/romtools.saves")
     check("and the replaced saves are kept", len(o) == 1 and b"newer!" in open(STORE + "/Older/romtools.saves/" + o[0] + "/int.tar", "rb").read(), o)
+
+    print("== Wi-Fi and settings")
+    yt = A + "romtools.system/sys.tar"
+    def member(n): return subprocess.check_output(["tar", "-xOf", yt, n], text=True)
+    check("the tar holds the networks, the settings and AYN's button setup", "./ayn/com.odin.mapping/de/databases/m.db" in subprocess.check_output(["tar", "-tf", yt], text=True) and len(member("./wifi.txt").splitlines()) == 4)
+    check("only listed settings are kept for putting back", member("./system.txt") == "fan_mode=4\njoystick_light_enabled=1,1\nperformance_mode=2\nscreen_brightness=57\n" and member("./global.txt") == "side_button=1\n" and "android_id" not in member("./secure.txt"), member("./system.txt"))
+    check("no password stays in the app's folder", not os.path.exists(B + "/work/sys") and not os.path.exists(B + "/work/put"))
+    put(ST + "/settings-global", get(ST + "/settings-global").replace("boot_count=9", "boot_count=10"))
+    t0 = os.stat(yt).st_mtime
+    run("now", "romtools.system")
+    check("a counter that changed is no reason to copy again", os.stat(yt).st_mtime == t0 and val("last", "same") == "1", get(B + "/last"))
+    def reset_settings():
+        put(ST + "/settings-system", "fan_mode=1\nscreen_brightness=200\n"); put(ST + "/settings-secure", "android_id=new\nenabled_accessibility_services=com.other/.S\n"); put(ST + "/settings-global", "wifi_on=0\n")
+        put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml", b"<new/>", 1000); put(R + "/data/user_de/0/com.odin.mapping/shared_prefs/extra.xml", b"x", 1000)
+        for f in ("nets", "calls"):
+            os.path.exists(ST + "/" + f) and os.unlink(ST + "/" + f)
+    reset_settings()
+    # AYN's app keeps running when it is asked to close, and writes what it remembers; another system program is not ours
+    def prog(name, code):
+        q = subprocess.Popen([name, "-c", code], executable=sys.executable, user=1000, group=1000)
+        put(R + "/proc/%d/cmdline" % q.pid, (name + "\0-c\0").encode(), 1000, 0o644)
+        os.chown(R + "/proc/%d" % q.pid, 1000, 1000)
+        return q
+    stub = prog("com.odin.mapping", "import time\nwhile 1:\n  time.sleep(.02)\n  try: open(%r,'w').write('<memory/>')\n  except OSError: pass" % (R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml"))
+    other = prog("system_server", "import time\nwhile 1: time.sleep(.05)")
+    run("restore", "romtools.system")
+    check("AYN's app is ended before it can write its old setup back", stub.poll() is not None and get(R + "/data/user_de/0/com.odin.mapping/shared_prefs/map.xml") == "<buttons/>")
+    check("other system programs run on", other.poll() is None and state(other) != "T")
+    if stub.poll() is None:
+        stub.kill()
+    other.kill(); stub.wait(); other.wait()
+    shutil.rmtree(R + "/proc/%d" % stub.pid); shutil.rmtree(R + "/proc/%d" % other.pid)
+    check("settings come back", "fan_mode=4" in get(ST + "/settings-system") and "screen_brightness=57" in get(ST + "/settings-system") and "side_button=1" in get(ST + "/settings-global"), get(B + "/last"))
+    check("ids and debugging switches do not", "android_id=new" in get(ST + "/settings-secure") and "adb_enabled" not in get(ST + "/settings-global") and "boot" not in get(ST + "/settings-global") + get(ST + "/settings-system"))
+    check("accessibility: added to what is on, only for apps that are there", "enabled_accessibility_services=com.other/.S:org.game.two/.Svc\n" in get(ST + "/settings-secure"), get(ST + "/settings-secure"))
+    nets = get(ST + "/nets")
+    check("Wi-Fi networks come back with odd names and passwords", sorted(nets.splitlines()) == sorted(["<Bob's & Net | 5G><wpa2><p$a`s\\s <1> | -x>", "<Cafe><open>", "<c3a9><wpa3><hexname1><-x><-h>"]), nets)
+    check("a work network is reported, not guessed", "1 Wi-Fi network(s) have to be set up by hand" in val("last", "text") and val("last", "saved") == "1", get(B + "/last"))
+    calls = get(ST + "/calls")
+    check("Wi-Fi is switched off again when it was off", "cmd wifi set-wifi-enabled disabled" in calls)
+    check("home app, keyboard, time zone, gestures, dark mode, battery", all(x in calls for x in ("cmd package set-home-activity org.game.two/.Home", "ime enable org.game.two/.Ime", "ime set org.game.two/.Ime", "cmd alarm set-timezone America/New_York", "navbar.gestural", "cmd uimode night yes", "deviceidle whitelist +org.game.two")) and "ime enable com.not.there" not in calls, calls)
+    M = R + "/data/user_de/0/com.odin.mapping"
+    check("button setup is back, with owner, and other data stays", get(M + "/shared_prefs/map.xml") == "<buttons/>" and not os.path.exists(M + "/shared_prefs/extra.xml") and get(M + "/keep/k") == "k" and os.stat(M + "/shared_prefs/map.xml").st_uid == 1000 and sorted(os.listdir(M)) == ["databases", "keep", "shared_prefs"], os.listdir(M))
+    o = os.listdir(STORE + "/Older/romtools.system")
+    check("the settings from before the restore are kept", len(o) == 1 and "fan_mode=1" in subprocess.check_output(["tar", "-xOf", STORE + "/Older/romtools.system/" + o[0] + "/sys.tar", "./system.txt"], text=True))
+    put(ST + "/apps/com.odin.mapping", get(ST + "/apps/com.odin.mapping").replace("CODE=3", "CODE=4")); reset_settings()
+    run("restore", "romtools.system")
+    check("another version of AYN's app keeps its own setup", get(M + "/shared_prefs/map.xml") == "<new/>" and "version differs" in val("last", "text"), get(B + "/last"))
+    app("org.fire.fox", 10190, shared="org.fire.sharedID"); put(R + "/data/data/org.fire.fox/files/p", b"tabs", 10190)
+    run("now", "org.fire.fox")
+    check("an app alone in a shared user is backed up", os.path.exists(A + "org.fire.fox/ce.tar"), get(B + "/last"))
+    app("org.fire.two", 10190, shared="org.fire.sharedID")
+    run("restore", "org.fire.fox")
+    check("but not when another app uses the same user", "shares its data" in val("last", "text"), get(B + "/last"))
+
+    print("== everything after a reset")
+    os.unlink(ST + "/apps/org.fire.two"); shutil.rmtree(R + "/data/data/org.fire.two"); shutil.rmtree(R + "/data/user_de/0/org.fire.two")
+    for g in ("org.game.one", "org.fire.fox"):
+        os.unlink(ST + "/apps/" + g); shutil.rmtree(R + "/data/data/" + g); shutil.rmtree(R + "/data/user_de/0/" + g)
+    put(ST + "/installable", "P=org.fire.fox\nUIDN=10190\nCODE=1\nSIG=s1\n")
+    reset_settings()
+    whole1 = A + "org.game.one"; shutil.move(whole1, T + "/gone1")      # one thing at a time: the stand-in installer knows one app
+    run("restoreall", "missing")
+    check("only what is missing: the app is back, the settings are left alone", get(R + "/data/data/org.fire.fox/files/p") == "tabs" and "fan_mode=1" in get(ST + "/settings-system") and val("last", "saved") == "1", get(B + "/last"))
+    # from the PC
+    P = CARD + "/romtools-restore"
+    os.makedirs(P + "/Apps"); os.makedirs(P + "/Older/org.game.one"); shutil.move(T + "/gone1", P + "/Apps/org.game.one")
+    shutil.copytree(A + "romtools.saves", P + "/Apps/romtools.saves")
+    shutil.copytree(P + "/Apps/org.game.one", P + "/Apps/org.game.half~new")
+    shutil.copytree(P + "/Apps/org.game.one", P + "/Older/org.game.one/1600000000")
+    run("list")
+    check("backups from the PC are taken over when whole", os.path.exists(A + "org.game.one/ce.tar") and os.path.exists(STORE + "/Older/org.game.one/1600000000/ce.tar") and "app org.game.one|" in get(B + "/list"))
+    check("not newer or not whole ones stay where they are", sorted(os.listdir(P + "/Apps")) == ["org.game.half~new", "romtools.saves"], os.listdir(P + "/Apps"))
+    shutil.rmtree(P); shutil.rmtree(STORE + "/Older/org.game.one/1600000000")
+    put(ST + "/installable", "P=org.game.one\nUIDN=10101\nCODE=5\nSIG=s1\n"); reset_settings()
+    put(s1, b"newer!", 1023, 0o660)
+    run("restoreall")
+    check("everything: apps, saves and settings", val("last", "saved") == "5" and val("last", "failed") == "0" and get(R + "/data/data/org.game.one/files/day") and get(s1) == "srm1" and "fan_mode=4" in get(ST + "/settings-system"), get(B + "/last") + get(B + "/problems"))
+    c = get(ST + "/calls")
+    check("the settings come last", c.rindex("pm install") < c.index("settings put"))
+    for g in ("org.fire.fox",):
+        run("forget", g); os.unlink(ST + "/apps/" + g); shutil.rmtree(R + "/data/data/" + g); shutil.rmtree(R + "/data/user_de/0/" + g)
+    os.unlink(ST + "/apps/com.odin.mapping"); shutil.rmtree(M); shutil.rmtree(R + "/data/data/com.odin.mapping")
+    run("now")
 
     print("== interruptions and refusals")
     # the program being stopped can end while its name is read: that read fails. A folder as "cmdline" fails the same way
@@ -435,6 +548,9 @@ try:
         check("Restore gives the data back and says so", get(R + "/data/data/org.game.two/shared_prefs/p.xml") == "<c/>" and "Restored Game Two™" in out, out)
         subprocess.run([sys.argv[3], T + "/app", "backups"], env=env, cwd=T, capture_output=True, timeout=200)
         check("the page and its dialogs draw", os.path.exists(T + "/bk_bottom_14_2.ppm"))
+        check("and the Restore all dialog", os.path.exists(T + "/bk_bottom_15_1.ppm") and open(T + "/bk_bottom_15_1.ppm", "rb").read() != open(T + "/bk_bottom_page.ppm", "rb").read())
+        out = press("restoreall", "missing")
+        check("Restore all, only what is missing: nothing to do here", "last restoreall saved 0" in out and "failed 0" in out, out)
         out = press("forget", "org.game.two")
         check("Delete backups", "org.game.two|Game Two™|0|" in out and not os.path.exists(A + "org.game.two"), out)
 finally:

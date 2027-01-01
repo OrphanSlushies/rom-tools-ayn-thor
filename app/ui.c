@@ -121,7 +121,7 @@ static UiState *Up;
 #define g_shadow_r (U.shadow_r)
 #define g_shadow_rad (U.shadow_rad)
 
-enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO, M_BR_ENTRY, M_BR_CONFIRM, M_DELETED, M_BK_APP, M_BK_RESTORE, M_BK_FORGET };
+enum { M_NONE, M_DL_ITEM, M_PICK_SYS_DL, M_ENTRY, M_PICK_SYS_ENTRY, M_CONFIRM_DELETE, M_CONFIRM_FIX, M_FOLDER, M_SCREENS, M_PREVIEW, M_UNDO, M_BR_ENTRY, M_BR_CONFIRM, M_DELETED, M_BK_APP, M_BK_RESTORE, M_BK_FORGET, M_BK_ALL };
 
 
 #define S(v) ((v) * U.u)
@@ -2676,7 +2676,7 @@ static float bk_progress(Canvas *c, float x, float y, float w)
     bool can = !g_bk.stopping && strcmp(g_bk.phase, "start") && strcmp(g_bk.phase, "install") && strcmp(g_bk.phase, "delete");
     if (button(c, "bkstop", 0, rect(r.x + r.w - pad - bw, r.y + (h - bh) / 2, bw, bh), "Stop", B_NORMAL, can, -1)) { bk_stop(); }
     char label[300], line[200], a[32], b[32];
-    bool rest = !strcmp(g_bk.mode, "restore");
+    bool rest = !strncmp(g_bk.mode, "restore", 7);
     const char *nm = g_bk.pkg[0] && strcmp(g_bk.pkg, "-") ? bk_name(g_bk.pkg) : "";
     snprintf(label, sizeof label, "%s%s%s", rest ? "Restoring" : !strcmp(g_bk.mode, "forget") ? "Deleting backups" : "Backing up", nm[0] ? "  ·  " : "", nm);
     fmt_size(a, sizeof a, (double)g_bk.done); fmt_size(b, sizeof b, (double)g_bk.total);
@@ -2709,7 +2709,7 @@ static void bk_message(Canvas *c, float x, float y, float w, int ic, uint32_t co
 
 static void page_backups(Canvas *c, Rect cr)
 {
-    float y = page_header(c, cr, "Backups", "Your apps with their saves and data, on the microSD card", 0);
+    float y = page_header(c, cr, "Backups", "Your apps, saves, Wi-Fi and settings, on the microSD card", 0);
     float x = cr.x + S(40), w = cr.w - S(80);
     if (!g_bk.ready) { bk_message(c, x, y, w, IC_CLOCK, T->mut, "Looking at the backups…"); U.anim = true; return; }
     if (g_bk.root == 0) { bk_message(c, x, y, w, IC_WARN, T->warn, "Backups need the Thor's own root service, and it did not answer. It is part of AYN's software: restart the Thor and try again. On another device this page can't work."); return; }
@@ -2724,6 +2724,7 @@ static void page_backups(Canvas *c, Rect cr)
     float bh = S(80), b1 = button_w("Back up now", bh, true);
     if (button(c, "bk_now", 0, rect(x, y, b1, bh), "Back up now", B_PRIMARY, !g_bk.running, IC_SD)) { bk_now(NULL); }
     int have = 0, bad = 0;
+    float b2 = button_w("Restore all…", bh, true);
     for (int i = 0; i < g_bk.n; i++) { have += g_bk.app[i].when > 0; bad += g_bk.app[i].problem[0] && !g_bk.app[i].off; }
     char l1[200], l2[200], a[32], b[32], wt[48];
     if (g_bk.last_when) { when_text(wt, sizeof wt, g_bk.last_when); }
@@ -2738,23 +2739,28 @@ static void page_backups(Canvas *c, Rect cr)
         k = (size_t)snprintf(l2, sizeof l2, "%s %s  ·  ", !strcmp(g_bk.last_why, "done") ? "Last run" : "Interrupted", wt);
     }
     if (g_bk.card == 1) { snprintf(l2 + k, sizeof l2 - k, "%s used, %s free", a, b); }
-    float sx = x + b1 + S(28), right = x + w;
+    if (have && button(c, "bk_all", 0, rect(x + w - b2, y, b2, bh), "Restore all…", B_NORMAL, !g_bk.running, IC_UNDO)) { U.modal = M_BK_ALL; U.bk_older = 0; U.again = true; }
+    float sx = x + b1 + S(28), right = x + w - (have ? b2 + S(28) : 0);
     text_fit(c, T_STRONG, sx, y + S(6), right - sx, l1, bad ? T->warn : T->fg, false);
     text_fit(c, T_SMALL, sx, y + S(6) + gfx_line_h(T_STRONG), right - sx, l2, T->mut, false);
     y += bh + S(24);
     y += bk_progress(c, x, y, w);
     /* how a restore went stays on the page until the next run */
-    if (!g_bk.running && !strcmp(g_bk.last_mode, "restore") && time(NULL) - g_bk.last_when < 1800)
+    if (!g_bk.running && !strncmp(g_bk.last_mode, "restore", 7) && time(NULL) - g_bk.last_when < 1800)
     {
         char pkg[128], msg[460]; const char *sp = strchr(g_bk.last_text, ' ');
         snprintf(pkg, sizeof pkg, "%s", g_bk.last_text);
         char *e = strchr(pkg, ' '); if (e) { *e = 0; }
-        if (g_bk.last_saved) { snprintf(msg, sizeof msg, "%s was restored. Open it once to check it.", bk_name(pkg)); }
+        bool all = !strcmp(g_bk.last_mode, "restoreall"), ok = all ? !g_bk.last_failed : g_bk.last_saved > 0;
+        if (all && !g_bk.last_saved && !g_bk.last_failed) { snprintf(msg, sizeof msg, "There was nothing to restore."); }
+        else if (all) { snprintf(msg, sizeof msg, "%s%d restored%s. Restart the Thor to finish.", strcmp(g_bk.last_why, "done") ? "Stopped: " : "", g_bk.last_saved, g_bk.last_failed ? "; what did not work is marked below" : ""); }
+        else if (g_bk.last_saved && !strcmp(pkg, BK_SYSTEM)) { snprintf(msg, sizeof msg, "Wi-Fi and settings were restored. Restart the Thor to finish.%s%s%s", sp && sp[1] ? " Note: " : "", sp && sp[1] ? sp + 1 : "", sp && sp[1] ? "." : ""); }
+        else if (g_bk.last_saved) { snprintf(msg, sizeof msg, "%s was restored. Open it once to check it.", bk_name(pkg)); }
         else { snprintf(msg, sizeof msg, "%s was not restored: %s.", bk_name(pkg), sp && sp[1] ? sp + 1 : "it did not work"); }
         float mh = text_wrap(c, T_SMALL, 0, 0, w - S(110), msg, 0, false);
         Rect r = rect(x, y, w, mh + S(44));
         card(c, r, S(22), false);
-        icon(c, g_bk.last_saved ? IC_CHECK : IC_WARN, r.x + S(48), r.y + r.h / 2, S(42), g_bk.last_saved ? T->good : T->bad);
+        icon(c, ok ? IC_CHECK : IC_WARN, r.x + S(48), r.y + r.h / 2, S(42), ok ? T->good : T->bad);
         text_wrap(c, T_SMALL, r.x + S(90), r.y + S(22), w - S(110), msg, T->fg, true);
         y += r.h + S(20);
     }
@@ -2780,6 +2786,7 @@ static void page_backups(Canvas *c, Rect cr)
         else if (p->when) { st = "Backed up"; col = T->good; ic = IC_CHECK; }
         else { st = "Not yet"; col = T->mut; ic = IC_CLOCK; }
         if (!strcmp(p->pkg, BK_SAVES) && ic == IC_CLOCK) { ic = IC_FOLDER; }
+        if (!strcmp(p->pkg, BK_SYSTEM) && ic == IC_CLOCK) { ic = IC_GEAR; }
         gfx_circle(c, r.x + S(56), r.y + rh / 2, S(32), argb_a(col, 40));
         icon(c, ic, r.x + S(56), r.y + rh / 2, S(44), col);
         float cw = chip_w(st), tx = r.x + S(108), mw = r.w - S(108) - cw - S(48);
@@ -2793,6 +2800,7 @@ static void page_backups(Canvas *c, Rect cr)
             if (p->nolder) { snprintf(meta, sizeof meta, "%s  ·  %s  ·  %d older version%s", wt, a, p->nolder, p->nolder == 1 ? "" : "s"); } else { snprintf(meta, sizeof meta, "%s  ·  %s", wt, a); }
         }
         else if (!strcmp(p->pkg, BK_SAVES)) { snprintf(meta, sizeof meta, "RetroArch, Azahar and others keep saves in shared folders"); }
+        else if (!strcmp(p->pkg, BK_SYSTEM)) { snprintf(meta, sizeof meta, "Wi-Fi networks, screen, sound, fan and button settings"); }
         else { snprintf(meta, sizeof meta, "%s", p->pkg); }
         text_fit(c, T_SMALL, tx, r.y + S(18) + gfx_line_h(T_BODY) + S(4), mw, meta, T->mut, false);
     }
@@ -2803,7 +2811,7 @@ static void modal_bk_app(Canvas *c)
 {
     BkApp *p = bk_find(U.bk_pkg);
     if (!p) { close_modal(); return; }
-    bool saves = !strcmp(p->pkg, BK_SAVES);
+    bool saves = !strcmp(p->pkg, BK_SAVES), sys = !strcmp(p->pkg, BK_SYSTEM);
     char l1[200], l2[400], a[32], wt[48];
     if (p->when)
     {
@@ -2813,6 +2821,7 @@ static void modal_bk_app(Canvas *c)
     else { snprintf(l1, sizeof l1, "Not backed up yet"); }
     if (p->problem[0]) { snprintf(l2, sizeof l2, "Last time: %s.", p->problem); }
     else if (saves) { snprintf(l2, sizeof l2, "Save files and save states that emulators keep in shared folders on internal storage and the microSD card, found by their names. Games themselves are not copied."); }
+    else if (sys) { snprintf(l2, sizeof l2, "Wi-Fi networks with their passwords, screen, sound, fan, light and button settings, AYN's button profiles, the home app, keyboard and accessibility choices. Not: accounts, Bluetooth pairings, the wallpaper."); }
     else if (p->off) { snprintf(l2, sizeof l2, "Turned off: this app is left out. Backups it already has are kept."); }
     else if (!p->installed) { snprintf(l2, sizeof l2, "This app isn't on the Thor any more. Restoring installs it again, with its data."); }
     else { snprintf(l2, sizeof l2, "The app itself, its private data, and its folders in Android/data and Android/obb."); }
@@ -2850,8 +2859,9 @@ static void modal_bk_restore(Canvas *c)
 {
     BkApp *p = bk_find(U.bk_pkg);
     if (!p || !p->when) { close_modal(); return; }
-    bool saves = !strcmp(p->pkg, BK_SAVES);
-    const char *warn = saves ? "Save files with the same names are replaced by the ones from the backup. The saves you have now are backed up first, as an older version. Close your emulators before you start."
+    bool saves = !strcmp(p->pkg, BK_SAVES), sys = !strcmp(p->pkg, BK_SYSTEM);
+    const char *warn = sys ? "The Thor's settings are replaced by the ones from the backup, and its Wi-Fi networks are added. What is set now is backed up first, as an older version. Restart the Thor afterwards."
+                     : saves ? "Save files with the same names are replaced by the ones from the backup. The saves you have now are backed up first, as an older version. Close your emulators before you start."
                      : p->installed ? "The app closes, and its saves and data on the Thor are replaced by the backup. Anything you did in it since then is lost."
                                     : "The app is installed again, with its saves and data from the backup.";
     const char *labels[2] = { "Cancel", "Restore" };
@@ -2863,7 +2873,7 @@ static void modal_bk_restore(Canvas *c)
     Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(20) + th + S(24) + nv * (rh + S(10)) + S(24) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
     float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
     char t[200];
-    snprintf(t, sizeof t, "Restore %s?", saves ? "the game saves" : p->name);
+    snprintf(t, sizeof t, "Restore %s?", saves ? "the game saves" : sys ? "Wi-Fi and settings" : p->name);
     text_fit(c, T_SECTION, x, y, w, t, T->fg, true);
     y += gfx_line_h(T_SECTION) + S(20);
     text_wrap(c, T_SMALL, x, y, w, warn, p->installed ? T->warn : T->mut, true);
@@ -2886,6 +2896,40 @@ static void modal_bk_restore(Canvas *c)
     int k = modal_buttons(c, r, "bkres", labels, kinds, en, 2);
     if (k == 0 || U.back) { U.back = false; U.modal = M_BK_APP; U.again = true; }
     if (k == 1) { bk_restore(p->pkg, U.bk_older); close_modal(); }
+}
+
+static void modal_bk_all(Canvas *c)
+{
+    static const char *const name[2] = { "Only apps that are missing", "Everything" };
+    static const char *const what[2] = { "Installs them again with their data. Nothing that is on the Thor now changes", "For a Thor that was reset: every app, the game saves, Wi-Fi and settings" };
+    bool every = U.bk_older == 1;
+    const char *warn = every ? "Every app in the backup closes and gets its data from the backup. Anything you did in them since then is lost. Keep the Thor charging and leave it alone until it is done, then restart it."
+                             : "Keep the Thor charging and leave it alone until it is done. This can take a while.";
+    const char *labels[2] = { "Cancel", "Restore" };
+    int kinds[2] = { B_QUIET, every ? B_DANGER : B_PRIMARY };
+    bool en[2] = { true, !g_bk.running };
+    float mw = S(1300) > U.w - S(60) ? U.w - S(60) : S(1300);
+    float th = text_wrap(c, T_SMALL, 0, 0, mw - S(80), warn, 0, false), rh = S(28) * 2 + gfx_line_h(T_BODY) + S(4) + gfx_line_h(T_SMALL);
+    Rect r = modal_frame(c, mw, S(36) + gfx_line_h(T_SECTION) + S(20) + 2 * (rh + S(14)) + S(10) + th + S(30) + modal_buttons_h(rect(0, 0, mw, 0), labels, 2));
+    float x = r.x + S(40), y = r.y + S(36), w = r.w - S(80);
+    text_fit(c, T_SECTION, x, y, w, "Restore all backups?", T->fg, true);
+    y += gfx_line_h(T_SECTION) + S(20);
+    for (int i = 0; i < 2; i++)
+    {
+        Rect b = rect(x, y, w, rh);
+        uint32_t hid = hash_id("bkall", i);
+        row_bg(c, b, hid);
+        if (hit(hid, b, true)) { U.bk_older = i; U.again = true; }
+        if (U.bk_older == i) { gfx_rrect_stroke(c, b, D(g_rm.radius_row + 2), S(4), T->acc); icon(c, IC_CHECK, b.x + S(44), b.y + rh / 2, S(44), T->acc); }
+        text_fit(c, T_BODY, b.x + S(84), b.y + S(28), b.w - S(110), name[i], T->fg, true);
+        text_fit(c, T_SMALL, b.x + S(84), b.y + S(28) + gfx_line_h(T_BODY) + S(4), b.w - S(110), what[i], T->mut, false);
+        y += rh + S(14);
+    }
+    y += S(10);
+    text_wrap(c, T_SMALL, x, y, w, warn, every ? T->warn : T->mut, true);
+    int k = modal_buttons(c, r, "bkallb", labels, kinds, en, 2);
+    if (k == 0 || U.back) { U.back = false; close_modal(); return; }
+    if (k == 1) { bk_restore_all(!every); close_modal(); }
 }
 
 static void modal_bk_forget(Canvas *c)
@@ -3072,6 +3116,7 @@ void ui_debug_open(UiState *ui, int what, int arg)
         U.m_dir = d->dir; U.m_size = d->bytes; U.m_files = d->files; U.m_sized = d->sized; U.m_games = E.br_games; U.m_lib = false;
     }
     if (what >= 12 && what <= 14 && arg < g_bk.n) { U.modal = what == 12 ? M_BK_APP : what == 13 ? M_BK_RESTORE : M_BK_FORGET; U.bk_older = 0; snprintf(U.bk_pkg, sizeof U.bk_pkg, "%s", g_bk.app[arg].pkg); }
+    if (what == 15 && arg < 2) { U.modal = M_BK_ALL; U.bk_older = arg; }
     if (what == 10) { U.modal = M_DELETED; sc_del.off = 0; }
     if (what == 11 && arg < E.ndir)
     {
@@ -3155,6 +3200,7 @@ bool ui_frame(UiState *ui, Canvas *c)
         case M_BK_APP: modal_bk_app(c); break;
         case M_BK_RESTORE: modal_bk_restore(c); break;
         case M_BK_FORGET: modal_bk_forget(c); break;
+        case M_BK_ALL: modal_bk_all(c); break;
         case M_PICK_SYS_DL:
             s = pick_system(c, "psd", "File it under…", U.m_name, U.m_dext);
             if (s == -4) { U.modal = M_DL_ITEM; U.again = true; }

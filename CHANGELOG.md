@@ -2,6 +2,15 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.11.1: Wi-Fi, settings and Restore all
+
+- **Wi-Fi and Thor settings are backed up too:** Wi-Fi networks with their passwords, screen, sound, fan, joystick light and button settings, AYN's button profiles, and your home app, keyboard, accessibility, battery and overlay choices. They show on the Backups page as "Wi-Fi and Thor settings".
+- **Restore all:** one button puts everything back. "Only apps that are missing" leaves the rest of the Thor alone; "Everything" is for a Thor that was reset. What is set now is kept as an older version first. Restart the Thor afterwards.
+- **Backups from the PC:** ROM Tools for Windows 3.6.0 can send its copies back to the microSD card, for a new card or a reset Thor. They then show on the Backups page.
+- **Firefox** and other apps that were wrongly refused are now backed up.
+- Not included, because Android does not allow it or it would not work: Android itself, accounts you are signed in to, Bluetooth pairings, the wallpaper, and work or school Wi-Fi with a user name. Apps that lock their login to the device ask you to sign in again.
+- Backups are not encrypted. Anyone who has the microSD card or the PC folder can read the Wi-Fi passwords and saved logins in them.
+
 ## 1.10.1: battery fix
 
 - **Battery:** fixed a fault in the automatic backups that could leave a small program running at full speed after a backup was stopped, for example by picking the Thor up. That could drain the battery and block later backups until a restart.

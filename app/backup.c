@@ -78,8 +78,8 @@ const char *bk_name(const char *pkg) { BkApp *a = find(g_bk.app, g_bk.n, pkg); r
 static int cmp_app(const void *x, const void *y)
 {
     const BkApp *a = x, *b = y;
-    int sa = !strcmp(a->pkg, BK_SAVES), sb = !strcmp(b->pkg, BK_SAVES);
-    if (sa != sb) { return sb - sa; }                                  /* the saves come first */
+    int sa = !strcmp(a->pkg, BK_SYSTEM) ? 2 : !strcmp(a->pkg, BK_SAVES), sb = !strcmp(b->pkg, BK_SYSTEM) ? 2 : !strcmp(b->pkg, BK_SAVES);
+    if (sa != sb) { return sb - sa; }                                  /* the settings and the saves come first */
     if (a->installed != b->installed) { return (int)b->installed - (int)a->installed; }
     int c = strcasecmp(a->name, b->name);
     return c ? c : strcmp(a->pkg, b->pkg);
@@ -95,6 +95,7 @@ static void load_list(char *apps)
                 if (n < cap) { q = &v[n++]; cpy(q->pkg, (p), sizeof q->pkg); cpy(q->name, (p), sizeof q->name); } } q; })
     BkApp *a = ADD(BK_SAVES);
     if (a) { cpy(a->name, "Game saves outside apps", sizeof a->name); a->installed = true; }
+    if ((a = ADD(BK_SYSTEM))) { cpy(a->name, "Wi-Fi and Thor settings", sizeof a->name); a->installed = true; }
     char *at = apps, *l;
     while ((l = next_line(&at)))
     {
@@ -176,6 +177,7 @@ static void load_last(bool log)
         memcpy(pkg, x.last_text, k); pkg[k] = 0;
         const char *msg = sp ? sp + 1 : "";
         if (!strcmp(x.last_text, "nocard")) { engine_log("Backup: no microSD card found"); }
+        else if (!strcmp(x.last_mode, "restoreall")) { engine_log("Restore: %d put back%s", x.last_saved, x.last_failed ? ", some with a problem (see Backups)" : ""); }
         else if (!strcmp(x.last_mode, "restore")) { engine_log(x.last_saved ? "Restored %s" : "%s was not restored: %s", bk_name(pkg), msg); }
         else if (!strcmp(x.last_mode, "forget")) { engine_log("Deleted the backups of %s", bk_name(pkg)); }
         else { engine_log("Backup: %d saved, %d unchanged%s", x.last_saved, x.last_same, x.last_failed ? ", some with a problem (see Backups)" : ""); }
@@ -329,6 +331,7 @@ static void ask(const char *mode, const char *pkg, long older)
 
 void bk_now(const char *pkg) { ask("now", pkg, 0); }
 void bk_restore(const char *pkg, long older) { ask("restore", pkg, older); }
+void bk_restore_all(bool missing) { ask(missing ? "restoreall missing" : "restoreall", NULL, 0); cpy(g_bk.mode, "restoreall", sizeof g_bk.mode); }
 void bk_forget(const char *pkg) { ask("forget", pkg, 0); }
 void bk_set_auto(bool on) { g_bk.automatic = on; g_config_dirty = true; engine_log(on ? "Automatic backups on" : "Automatic backups off"); }
 void bk_set_off(const char *pkg, bool off) { BkApp *a = find(g_bk.app, g_bk.n, pkg); if (a) { a->off = off; g_config_dirty = true; } }
