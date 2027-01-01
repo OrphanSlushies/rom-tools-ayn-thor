@@ -5,6 +5,7 @@
 #   thor-backup.sh auto            the automatic run: only while charging with the screen off, stops when that ends
 #   thor-backup.sh now [package]   back up everything that changed, or one app
 #   thor-backup.sh restore <package> [older]
+#   thor-backup.sh restoreall [missing]      every backup, or only the apps that are not installed
 #   thor-backup.sh forget <package>          delete its backups
 #   thor-backup.sh list                      only refresh the list of backups
 #
@@ -12,6 +13,7 @@
 # On the card: Android/data/com.romtools.backups (Android keeps other apps out of Android/data):
 #   Apps/<package>/            the newest backup: the installer (.apk), one .tar per folder, app.txt
 #   Older/<package>/<seconds>/ up to KEEP earlier ones of apps up to SMALL bytes
+# ROM Tools for Windows puts backups from the PC in romtools-restore on the card (Apps/, Older/); they move here.
 # The Apps folder has the same layout as the app backups of ROM Tools for Windows.
 #
 # While an app is copied its processes are paused (SIGSTOP), never closed, and go on right after. Restoring does
@@ -22,6 +24,7 @@ case $B in /*) ;; *) echo "start it by its full path"; exit 1 ;; esac
 W=$B/work
 ME=com.romtools.thor
 SAVES=romtools.saves           # the game saves outside the apps' own folders, kept like an app
+SYSTEM=romtools.system         # Wi-Fi networks, settings, default apps and the button setup, kept like an app
 SMALL=1073741824               # also: bigger apps wait until the others are done
 KEEP=3
 umask 077
@@ -85,7 +88,7 @@ finish() {
   fi
   echo romtools > $X/sys/power/wake_unlock 2>/dev/null
   STATE=idle; PKG=-; PHASE=-; status
-  rm -rf $W/lock $B/stop
+  rm -rf "${W:?}/lock" "${B:?}/stop" "${W:?}/sys" "${W:?}/put"      # Wi-Fi passwords do not stay in the app's folder
   exit 0
 }
 trap finish EXIT
@@ -204,7 +207,7 @@ special() {
   done
 }
 shared_uid() {
-  grep -q '^ *sharedUser=' $W/dump && return 0
+  # (an app can name a shared user and still be the only one in it, like Firefox)
   [ "$(awk -v p="package:$1" -v u="uid:$2" '$1 != p { for (i = 2; i <= NF; i++) { split($i, a, ","); if (a[1] == u) n++ } } END { print n + 0 }' $W/uids)" != 0 ]
 }
 
@@ -276,7 +279,196 @@ app_info() {   # package -> what is recorded about it
   special "$1"
   for k in ce de ext obb; do measure "$1" $k; done
 }
-info_of() { if [ "$1" = $SAVES ]; then saves_info; else app_info "$1"; fi > "$2" 2>/dev/null; }
+info_of() { case $1 in $SAVES) saves_info ;; $SYSTEM) sys_info ;; *) app_info "$1" ;; esac > "$2" 2>/dev/null; }
+
+# ---------------------------------------------------------------- Wi-Fi and the Thor's settings
+# Only settings on this list are put back: how the Thor looks, sounds and plays. Never ids, counters, setup state or
+# debugging switches.
+KEEP_system="fan_mode fan_speed fan_thermal_management_area performance_mode is_quick_set_performance_and_fan_enable
+percent_80_charge_limit joystick_light_enabled joystick_led_light_picker_color led_light_brightness_percent flip_button_layout
+temp_abxy_layout_mode trigger_input_mode no_create_gamepad_button_layout prevent_press_home_accidentally
+enable_system_key_focus_lock dual_screen_brightness_level dual_screen_display_mode secondary_screen_volume_level dim_screen
+display_color_mode close_screen_when_output_video force_landscape force_landscape_when_output_video
+no_auto_sleep_when_output_video is_show_floatingIcon my_equalizer_enable my_equalizer_presets peak_refresh_rate
+min_refresh_rate screen_brightness screen_brightness_mode screen_off_timeout font_scale accelerometer_rotation user_rotation
+status_bar_show_battery_percent status_bar_network_speed time_12_24 haptic_feedback_enabled sound_effects_enabled
+lockscreen_sounds_enabled notification_light_pulse vibrate_when_ringing pointer_speed"
+KEEP_secure="customer_display_color_temperature double_tap_to_wake wake_gesture_enabled sleep_timeout
+swipe_bottom_to_notification_enabled screensaver_enabled screensaver_activate_on_dock long_press_timeout notification_badging
+notification_bubbles show_ime_with_hard_keyboard sysui_qs_tiles"
+KEEP_global="hide_nav_bar side_button button_set lid_behavior smart_illuminate_enabled second_disable_back_gesture
+corner_roundness burn_in_protection zram_enabled stay_on_while_plugged_in heads_up_notifications_enabled
+window_animation_scale transition_animation_scale animator_duration_scale auto_time auto_time_zone wifi_wakeup_enabled
+wifi_scan_always_enabled wifi_sleep_policy"
+# AYN's own apps: button mappings, per-game profiles, lights. They run as the system itself, so they are not paused.
+AYN="com.odin.mapping com.odin.gameassistant com.odin.settings com.odin.dualscreen.assistant"
+
+wifi_list() {   # the saved networks, one per line: type, hidden, joins by itself, metered, MAC setting, name, password (XML text, tab-separated)
+  local f
+  for f in $X/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml $X/data/misc_ce/0/apexdata/com.android.wifi/WifiConfigStore.xml; do
+    [ -f $f ] && awk 'BEGIN { RS = "<" }
+      function val() { if (match($0, /value="[^"]*"/)) return substr($0, RSTART + 7, RLENGTH - 8); return "" }
+      function txt(t) { t = substr($0, index($0, ">") + 1); gsub(/[\t\r\n]/, "", t); return t }
+      /^WifiConfiguration>/ { on = 1; ssid = psk = type = ""; hid = "false"; join = "true"; met = 0; mac = "" }
+      !on { next }
+      /^string name="SSID"/ { ssid = txt() }
+      /^string name="PreSharedKey"/ { psk = txt() }
+      /^boolean name="HiddenSSID"/ { hid = val() }
+      /^boolean name="AutoJoinEnabled"/ { join = val() }
+      /^int name="MeteredOverride"/ { met = val() }
+      /^int name="MacRandomizationSetting"/ { mac = val() }
+      /^int name="SecurityType"/ { t = val() }
+      /^boolean name="IsAddedByAutoUpgrade"/ { if (val() != "true" && type == "") type = t }
+      /^\/WifiConfiguration>/ { on = 0; if (ssid != "") printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", type, hid, join, met, mac, ssid, psk }' $f
+  done | LC_ALL=C sort -u
+}
+sys_info() {    # makes $W/sys, the folder that is backed up
+  local t k p d n
+  rm -rf "${W:?}/sys"; mkdir -p $W/sys/look-up || return
+  wifi_list > $W/sys/wifi.txt
+  for t in system secure global; do
+    settings list $t 2>/dev/null | tr -d '\r' > $W/sys/look-up/settings-$t.txt
+    eval "k=\$KEEP_$t"
+    echo $k | tr ' ' '\n' > $W/keep
+    awk -F = 'NR == FNR { keep[$1]; next } ($1 in keep) && $2 != "null"' $W/keep $W/sys/look-up/settings-$t.txt | LC_ALL=C sort > $W/sys/$t.txt
+  done
+  # settings that name apps: put back for the apps that are there by then
+  { awk -F = '$1 ~ /^(default_input_method|enabled_input_methods|autofill_service|enabled_accessibility_services|enabled_notification_listeners|screensaver_components|navigation_mode|ui_night_mode)$/ && $2 != "null" && $2 != ""' $W/sys/look-up/settings-secure.txt | LC_ALL=C sort
+    echo "home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -n 1)"
+    echo "timezone=$(getprop persist.sys.timezone)"
+    dumpsys deviceidle whitelist 2>/dev/null | tr -d '\r' | awk -F , '$1 == "user" { print "nolimit=" $2 }' | LC_ALL=C sort
+  } > $W/sys/apps.txt
+  for p in $AYN; do
+    d=$X/data/data/$p
+    [ -d $d ] && [ "$(du -sk $d 2>/dev/null | cut -f 1)" -lt 51200 ] || continue
+    dump $p || continue
+    mkdir -p $W/sys/ayn/$p
+    field versionName > $W/sys/ayn/$p/version
+    for n in shared_prefs databases files; do [ -d $d/$n ] && cp -R $d/$n $W/sys/ayn/$p/ 2>/dev/null; done
+  done
+  # what counts as a change: the content, but not the long lists that are only there to look things up in
+  ( cd $W/sys && find . -type f ! -path './look-up/*' ! -name '*-journal' ! -name '*-shm' | LC_ALL=C sort > $W/names
+    while IFS= read -r k; do sha256sum "$k"; done < $W/names > $W/sums
+    k=$(while IFS= read -r k; do stat -c %s "$k"; done < $W/names | awk '{ s += $1 } END { printf "%.0f", s }')
+    echo "root sys $k $(wc -l < $W/names | tr -d ' ') $(sha256sum < $W/sums | cut -c 1-64)"
+    echo "once sys $k" )
+}
+plain() { printf '%s' "$1" | sed -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&lt;/</g' -e 's/&gt;/>/g' -e "s/&#39;/'/g" -e 's/&#34;/"/g' -e 's/&amp;/\&/g'; }
+has_app() { good_name "$1" && pm path "$1" > /dev/null 2>&1 < /dev/null; }
+only_there() {  # a list of components with ":" between them -> those whose app is installed
+  local c out rest
+  out=; rest=$1:
+  while [ -n "$rest" ]; do c=${rest%%:*}; rest=${rest#*:}; has_app "${c%%/*}" && out="$out${out:+:}$c"; done
+  printf '%s' "$out"
+}
+add_list() {    # $1 setting, $2 components: adds them to what is set now
+  local now c rest
+  now=$(settings get secure $1 2>/dev/null < /dev/null | tr -d '\r'); [ "$now" != null ] || now=
+  rest=$2:
+  while [ -n "$rest" ]; do c=${rest%%:*}; rest=${rest#*:}; [ -n "$c" ] || continue; case :$now: in *":$c:"*) ;; *) now="$now${now:+:}$c" ;; esac; done
+  [ -z "$now" ] || settings put secure $1 "$now" > /dev/null 2>&1 < /dev/null
+}
+NOTE=
+note() { NOTE="$NOTE${NOTE:+. }$1"; }
+put_wifi() {    # $1 wifi.txt
+  local tab type hid join met mac ssid psk kind was bad hex
+  [ -s "$1" ] || return 0
+  tab=$(printf '\t'); bad=0
+  was=$(settings get global wifi_on 2>/dev/null < /dev/null | tr -d '\r')
+  cmd wifi set-wifi-enabled enabled > /dev/null 2>&1 < /dev/null; sleep 2
+  # "|" keeps empty fields apart (a tab would swallow them); one in a name is written as its number meanwhile
+  sed -e 's/|/\&#124;/g' -e "s/$tab/|/g" "$1" > $W/wifi.now
+  while IFS='|' read -r type hid join met mac ssid psk <&5; do
+    case $type in 0) kind=open ;; 2) kind=wpa2 ;; 4) kind=wpa3 ;; 6) kind=owe ;; *) bad=$((bad + 1)); continue ;; esac
+    ssid=$(plain "$ssid" | sed 's/&#124;/|/g'); psk=$(plain "$psk" | sed 's/&#124;/|/g')
+    hex=
+    case $ssid in \"*\") ssid=${ssid#\"}; ssid=${ssid%\"} ;; *) hex=1 ;; esac       # a name without quotes is in hex digits
+    set -- "$ssid" $kind
+    case $kind in wpa2|wpa3) case $psk in \"*\") psk=${psk#\"}; set -- "$@" "${psk%\"}" ;; *) bad=$((bad + 1)); continue ;; esac ;; esac
+    [ -z "$hex" ] || set -- "$@" -x
+    [ "$hid" != true ] || set -- "$@" -h
+    [ "$join" != false ] || set -- "$@" -d
+    [ "$met" != 1 ] || set -- "$@" -m
+    case $mac in 0) set -- "$@" -r none ;; 1) set -- "$@" -r persistent ;; esac
+    case $(cmd wifi add-network "$@" 2>&1 < /dev/null) in *"Save successful"*) ;; *) bad=$((bad + 1)) ;; esac
+  done 5< $W/wifi.now
+  rm -f $W/wifi.now
+  [ "$was" != 0 ] || cmd wifi set-wifi-enabled disabled > /dev/null 2>&1 < /dev/null
+  [ $bad = 0 ] || note "$bad Wi-Fi network(s) have to be set up by hand"
+}
+put_ayn() {     # $1 folder with one folder per AYN app
+  local p d n u g l old new
+  for p in $AYN; do
+    [ -d "$1/$p" ] || continue
+    d=$X/data/data/$p
+    [ -d $d ] && dump $p || continue
+    if [ "$(field versionName)" != "$(cat "$1/$p/version")" ]; then note "${p##*.} kept as it is, because its version differs from the backup"; continue; fi
+    u=$(stat -c %u $d); g=$(stat -c %g $d); l=$(label_of $d); old=$d/.romtools-old; new=$d/.romtools-new
+    # left by a run that was cut off: the files it had set aside come first
+    if [ -d $old ]; then
+      for n in shared_prefs databases files; do [ -d $old/$n ] || continue; rm -rf "${d:?}/${n:?}"; mv $old/$n $d/; done
+      rm -rf "${old:?}"
+    fi
+    rm -rf "${new:?}"; mkdir $new || continue
+    if ! cp -R "$1/$p/." $new/ 2>/dev/null; then rm -rf "${new:?}"; note "${p##*.} could not be put back"; continue; fi
+    rm -f $new/version
+    chown -R $u:$g $new; chmod -R u+rwX,g+rwX,o-rwx $new
+    [ -z "$l" ] || chcon -hR "$l" $new 2>/dev/null
+    am force-stop $p > /dev/null 2>&1 < /dev/null
+    mkdir $old
+    for n in shared_prefs databases files; do
+      [ -d $new/$n ] || continue
+      if [ -d $d/$n ]; then mv $d/$n $old/ || { note "${p##*.} could not be put back"; continue; }; fi
+      mv $new/$n $d/
+    done
+    am force-stop $p > /dev/null 2>&1 < /dev/null      # it may have started again and read half of it
+    rm -rf "${old:?}" "${new:?}"
+  done
+}
+restore_system() {   # $1 backup folder; what is set now is kept as an older backup first
+  local now rc t k v
+  grep -q '^file .* sys.tar$' $W/saved.txt || { MSG="its backup is not complete"; return 1; }
+  now=$STORE/Older/$SYSTEM/$(date +%s)
+  sys_info > $W/info 2>/dev/null
+  PHASE=copy
+  write_backup $SYSTEM "$now~new" ""; rc=$?
+  [ $rc = 0 ] || { rm -rf "${now:?}~new"; [ $rc = 99 ] || MSG="the settings you have now could not be kept first: $MSG"; return $rc; }
+  mv "$now~new" "$now"
+  PHASE=restore; status
+  rm -rf "${W:?}/put"; mkdir -p $W/put
+  ( cd $W/put && tar -xf "$1/sys.tar" 2> $W/tar.err ) && [ -f $W/put/global.txt ] || { rm -rf "${W:?}/put"; MSG="it could not be unpacked"; return 1; }
+  NOTE=
+  put_ayn $W/put/ayn
+  for t in system secure global; do
+    eval "now=\$KEEP_$t"; now=" $(echo $now) "
+    while IFS= read -r v <&5; do
+      k=${v%%=*}; v=${v#*=}
+      case $k in ''|*[!A-Za-z0-9_.]*) continue ;; esac
+      case $now in *" $k "*) settings put $t $k "$v" > /dev/null 2>&1 < /dev/null ;; esac
+    done 5< $W/put/$t.txt
+  done
+  while IFS= read -r v <&5; do
+    k=${v%%=*}; v=${v#*=}
+    [ -n "$v" ] || continue
+    case $k in
+      enabled_input_methods) v=$(only_there "$v"); while [ -n "$v" ]; do t=${v%%:*}; ime enable "${t%%;*}" > /dev/null 2>&1 < /dev/null; case $v in *:*) v=${v#*:} ;; *) v= ;; esac; done ;;
+      enabled_accessibility_services) v=$(only_there "$v"); [ -z "$v" ] || { add_list $k "$v"; settings put secure accessibility_enabled 1 > /dev/null 2>&1 < /dev/null; } ;;
+      enabled_notification_listeners) v=$(only_there "$v"); while [ -n "$v" ]; do cmd notification allow_listener "${v%%:*}" > /dev/null 2>&1 < /dev/null; case $v in *:*) v=${v#*:} ;; *) v= ;; esac; done ;;
+      autofill_service|screensaver_components) has_app "${v%%/*}" && settings put secure $k "$v" > /dev/null 2>&1 < /dev/null ;;
+      navigation_mode) case $v in 0) t=threebutton ;; 2) t=gestural ;; *) continue ;; esac; cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$t > /dev/null 2>&1 < /dev/null ;;
+      ui_night_mode) case $v in 1) t=no ;; 2) t=yes ;; 0) t=auto ;; *) continue ;; esac; cmd uimode night $t > /dev/null 2>&1 < /dev/null ;;
+      home) if has_app "${v%%/*}"; then cmd package set-home-activity "$v" > /dev/null 2>&1 < /dev/null; settings put system default_launcher "${v%%/*}" > /dev/null 2>&1 < /dev/null; else note "the home app of the backup is not installed"; fi ;;
+      timezone) case $v in *[!A-Za-z0-9_/+-]*) ;; *) cmd alarm set-timezone "$v" > /dev/null 2>&1 < /dev/null ;; esac ;;
+      nolimit) has_app "$v" && cmd deviceidle whitelist "+$v" > /dev/null 2>&1 < /dev/null ;;
+    esac
+  done 5< $W/put/apps.txt
+  # last, when the keyboards are switched on
+  v=$(sed -n 's/^default_input_method=//p' $W/put/apps.txt); [ -n "$v" ] && has_app "${v%%/*}" && ime set "$v" > /dev/null 2>&1 < /dev/null
+  put_wifi $W/put/wifi.txt
+  rm -rf "${W:?}/put" "${W:?}/sys"      # the passwords do not stay in the app's folder
+  MSG=$NOTE
+  return 0
+}
 
 # ---------------------------------------------------------------- one backup folder
 compared() { grep -v -e '^#' -e '^package ' -e '^date ' -e '^file ' -e '^closed ' -e '^once ' "$1" | LC_ALL=C sort; }
@@ -325,6 +517,7 @@ tar_run() {   # $1 folder, $2 kind; writes the tar to stdout
   cd "$1" || return 1
   case $2 in
     int|sd) exec tar --numeric-owner -cf - -T $W/savelist 2> $W/tar.err ;;
+    sys) exec tar --numeric-owner -cf - . 2> $W/tar.err ;;
   esac
   tops $2 || return 1
   set --
@@ -388,6 +581,7 @@ write_backup() {
     if [ $what = apk ]; then copy "$dest/$name" cat_run "$X$b"
     else
       if [ $a = int ] || [ $a = sd ]; then ( cd "$(saves_root $a)" && find_saves ); copy "$dest/$name" tar_run "$(saves_root $a)" $a
+      elif [ $a = sys ]; then copy "$dest/$name" tar_run $W/sys $a
       else copy "$dest/$name" tar_run "$(root_of $p $a)" $a; fi
     fi
     rc=$?; [ $rc = 0 ] || return $rc
@@ -424,7 +618,7 @@ backup_one() {   # $1 package, $2 = 1 also when it became much smaller; 99 = sto
   PKG=$p; PHASE=look; DONE=0; TOTAL=0; MSG=; status
   final=$STORE/Apps/$p
   U=
-  if [ $p != $SAVES ]; then
+  if [ $p != $SAVES ] && [ $p != $SYSTEM ]; then
     dump "$p" || return 0
     U=$(uid_of "$p")
     [ -n "$U" ] || { MSG="its private folder cannot be read (unlock the Thor once after switching it on)"; return 1; }
@@ -433,7 +627,7 @@ backup_one() {   # $1 package, $2 = 1 also when it became much smaller; 99 = sto
   fi
   info_of $p $W/info
   go_on || return 99
-  if [ $p = $SAVES ]; then grep -q '^root ' $W/info || return 0
+  if [ $p = $SAVES ] || [ $p = $SYSTEM ]; then grep -q '^root ' $W/info || return 0
   else grep -q '^apk ' $W/info || { MSG="Android does not say where its installer is"; return 1; }; fi
   if whole "$final"; then
     if same_as "$final/app.txt" $W/info; then SAME=$((SAME + 1)); problem $p ""; return 0; fi
@@ -492,7 +686,7 @@ backup_all() {
   local p
   pm list packages -3 -U 2>/dev/null | tr -d '\r' > $W/third
   pm list packages -U 2>/dev/null | tr -d '\r' > $W/uids
-  { echo $SAVES; sed -n 's/^package:\([^ ]*\).*/\1/p' $W/third | LC_ALL=C sort; } > $W/all
+  { echo $SYSTEM; echo $SAVES; sed -n 's/^package:\([^ ]*\).*/\1/p' $W/third | LC_ALL=C sort; } > $W/all
   : > $W/todo
   while read -r p; do
     good_name "$p" && [ $p != $ME ] || continue
@@ -608,7 +802,7 @@ restore_saves() {   # $1 backup folder: puts the files back where they were; wha
 
 restore_one() {   # $1 package, $2 older ("" = newest)
   local p dir x s h f rc have install need room kinds k g l r n what name mode how
-  p=$1; PKG=$p; PHASE=check; COUNT=1; INDEX=1; MSG=; status
+  p=$1; PKG=$p; PHASE=check; MSG=; status
   dir=$STORE/Apps/$p
   if [ -n "$2" ]; then case $2 in *[!0-9]*) MSG="no such backup"; return 1 ;; esac; dir=$STORE/Older/$p/$2; fi
   whole "$dir" && [ "$(sed -n 's/^package //p' "$dir/app.txt")" = $p ] || { MSG="its backup is not complete"; return 1; }
@@ -623,6 +817,7 @@ restore_one() {   # $1 package, $2 older ("" = newest)
     [ $rc = 0 ] || { MSG="$f in the backup is damaged, so nothing was changed"; return 1; }
   done 3< $W/written
   if [ $p = $SAVES ]; then restore_saves "$dir"; return; fi
+  if [ $p = $SYSTEM ]; then restore_system "$dir"; return; fi
 
   pm list packages -U 2>/dev/null | tr -d '\r' > $W/uids
   have=0; install=1
@@ -693,9 +888,57 @@ restore_one() {   # $1 package, $2 older ("" = newest)
   return 0
 }
 
+# after a reset or on another Thor: the apps first (small ones first), then the shared saves, and last the settings,
+# which name apps that have to be there. What does not work is noted on its own line and the rest goes on.
+restore_all() {   # $1 = missing: only apps that are not installed
+  local d p rc
+  for d in $STORE/Apps/*; do
+    p=${d##*/}
+    good_name "$p" && [ $p != $ME ] && whole "$d" || continue
+    case $p in
+      $SAVES) [ "$1" = missing ] || echo "98 0 $p" ;;
+      $SYSTEM) [ "$1" = missing ] || echo "99 0 $p" ;;
+      *) [ "$1" = missing ] && has_app $p && continue; echo "1 $(sum_of "$d/app.txt" file) $p" ;;
+    esac
+  done | sort -k 1n -k 2n | sed 's/.* //' > $W/todo
+  COUNT=$(wc -l < $W/todo | tr -d ' ')
+  while read -r p <&4; do
+    INDEX=$((INDEX + 1))
+    go_on || break
+    restore_one $p ""; rc=$?
+    [ $rc = 99 ] && break
+    if [ $rc = 0 ]; then SAVED=$((SAVED + 1)); else FAILED=$((FAILED + 1)); fi
+    problem $p "$MSG"
+  done 4< $W/todo
+}
+
+# backups that ROM Tools for Windows put on the card: taken over when whole, and newer than what is here
+adopt() {
+  local from d rel p
+  from=$SD/romtools-restore
+  [ -d $from ] || return 0
+  for d in $from/Apps/* $from/Older/*/*; do
+    [ -d "$d" ] && whole "$d" || continue
+    rel=${d#$from/}; p=${rel#*/}; p=${p%%/*}
+    good_name "$p" && [ "$(sed -n 's/^package //p' "$d/app.txt")" = "$p" ] || continue
+    case $rel in
+      Older/*) case ${rel##*/} in *[!0-9]*) continue ;; esac; [ ! -e "$STORE/$rel" ] || continue ;;
+      *) if whole "$STORE/$rel"; then
+           # dates are written as 2027-01-31 18:30, so the later one sorts last
+           rc=$(sed -n 's/^date //p' "$STORE/$rel/app.txt")
+           [ "$(printf '%s\n%s\n' "$rc" "$(sed -n 's/^date //p' "$d/app.txt")" | sort | tail -n 1)" != "$rc" ] || continue
+         fi
+         rm -rf "${STORE:?}/${rel:?}" ;;
+    esac
+    mkdir -p "$STORE/${rel%/*}" && mv "$d" "$STORE/$rel"
+  done
+  rmdir $from/Older/* $from/Older $from/Apps $from 2>/dev/null      # what was not taken stays there
+}
+
 # ---------------------------------------------------------------- start
 [ "$(id -u)" = 0 ] || [ -n "$X" ] || { report "root"; exit 1; }
-case $MODE in auto|now|restore|forget|list) ;; *) exit 1 ;; esac
+case $MODE in auto|now|restore|restoreall|forget|list) ;; *) exit 1 ;; esac
+if [ $MODE = restoreall ]; then case $ONE in ''|missing) WHICH=$ONE; ONE= ;; *) exit 1 ;; esac; fi
 [ -z "$ONE" ] || good_name "$ONE" || exit 1
 case $MODE in restore|forget) [ -n "$ONE" ] || exit 1 ;; esac
 [ "$ONE" != $ME ] || exit 1
@@ -712,6 +955,7 @@ fi
 echo romtools > $X/sys/power/wake_lock 2>/dev/null
 status
 [ $MODE = list ] || mend
+adopt
 case $MODE in
   auto|now)
     RUN=1
@@ -719,7 +963,11 @@ case $MODE in
     if [ -z "$WHY" ] && [ -z "$ONE" ]; then date +%s > $W/complete.tmp; give $W/complete.tmp $B/complete; fi
     report "$(if [ -n "$ONE" ]; then echo "$ONE $MSG"; fi)"
     RUN= ;;
+  restoreall)
+    restore_all "$WHICH"
+    report "$(if [ $COUNT = 0 ]; then echo none; fi)" ;;
   restore)
+    COUNT=1; INDEX=1
     restore_one "$ONE" "$WHICH"; rc=$?
     if [ $rc = 0 ]; then SAVED=1; else FAILED=1; [ $rc = 99 ] && MSG="Stopped. Nothing was changed"; fi
     report "$ONE $MSG" ;;

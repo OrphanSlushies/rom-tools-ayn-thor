@@ -5,6 +5,7 @@
 #include "engine.h"
 
 #define BK_SAVES "romtools.saves"    /* the game saves outside the apps' own folders */
+#define BK_SYSTEM "romtools.system"  /* Wi-Fi networks, settings, default apps, AYN's button setup */
 typedef struct {
     char pkg[128], name[100];
     long when;                 /* newest backup, 0 = none */
@@ -38,6 +39,7 @@ void bk_set_auto(bool on);
 void bk_set_off(const char *pkg, bool off);
 void bk_now(const char *pkg);                      /* NULL: everything that changed */
 void bk_restore(const char *pkg, long older);      /* 0: the newest */
+void bk_restore_all(bool missing);                 /* missing: only apps that are not installed */
 void bk_forget(const char *pkg);
 void bk_stop(void);
 const char *bk_name(const char *pkg);

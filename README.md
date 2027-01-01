@@ -16,7 +16,7 @@
 - **Library** with storage usage, every system, and your games as box art from LaunchBox.
 - **Preview and undo**: see where everything goes before a sort, and undo the last one.
 - **Safe deletes** with a clear confirmation and a history of everything deleted.
-- **Automatic backups** of your apps with their saves and data to the microSD card, and restore.
+- **Automatic backups** of your apps with their saves and data, your Wi-Fi networks and the Thor's settings to the microSD card, and one button to restore it all.
 - **Two screens**: runs on the top screen, the bottom screen, or both.
 - **Two looks**: Clean or Glass, light or dark.
 - **Touch or controller**, and easy on the battery (60 Hz, only redraws on change).

@@ -146,7 +146,7 @@ int main(int argc, char **argv)
             char nm[64];
             ui_open_page(cur, 5);
             snprintf(nm, sizeof nm, "bk_%s_page.ppm", v[k].n); shot(v[k].w, 1080, nm);
-            for (int m = 12; m <= 14; m++)
+            for (int m = 12; m <= 15; m++)
             {
                 for (int a = 0; a < 3; a++)
                 {
@@ -168,6 +168,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[3], "off")) { bk_set_off(argv[4], true); }
         if (!strcmp(argv[3], "now")) { bk_now(argc > 4 ? argv[4] : NULL); }
         if (!strcmp(argv[3], "restore")) { bk_restore(argv[4], argc > 5 ? atol(argv[5]) : 0); }
+        if (!strcmp(argv[3], "restoreall")) { bk_restore_all(argc > 4); }
         if (!strcmp(argv[3], "forget")) { bk_forget(argv[4]); }
         pthread_mutex_unlock(&E.mu);
         for (int i = 0; i < 300; i++) { usleep(100000); pthread_mutex_lock(&E.mu); bool r = g_bk.running; pthread_mutex_unlock(&E.mu); if (!r && i > 10) { break; } }
