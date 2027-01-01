@@ -303,6 +303,19 @@ try:
     check("and the replaced saves are kept", len(o) == 1 and b"newer!" in open(STORE + "/Older/romtools.saves/" + o[0] + "/int.tar", "rb").read(), o)
 
     print("== interruptions and refusals")
+    # the program being stopped can end while its name is read: that read fails. A folder as "cmdline" fails the same way
+    src = get(HERE + "/../app/thor-backup.sh")
+    fn = src[src.index("stop_source() {"):]
+    fn = fn[:fn.index("\n}\n") + 3]
+    os.makedirs(T + "/gone/proc/4194999/cmdline")
+    put(T + "/gone/src", "4194999")
+    put(T + "/gone/t.sh", "W=%s/gone\n%sstop_source\n" % (T, fn.replace("/proc/", T + "/gone/proc/")))
+    s = subprocess.Popen([MKSH, T + "/gone/t.sh"], env={"PATH": BIN}, start_new_session=True)
+    try:
+        s.wait(5)
+    except subprocess.TimeoutExpired:
+        os.killpg(s.pid, signal.SIGKILL); s.wait()
+    check("a program that ends while it is being stopped does not hang the run", s.returncode >= 0 and not os.path.exists(T + "/gone/src"), s.returncode)
     big = R + "/data/data/org.game.two/big"
     put(big, os.urandom(1 << 20) * 400, 10177)
     keep = sorted(os.listdir(A + "org.game.two"))

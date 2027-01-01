@@ -115,8 +115,9 @@ stop_source() {
   local p
   p=$(cat $W/src 2>/dev/null)
   [ -n "$p" ] || return 0
-  # still the program that was started, not another one that got its number
-  tr '\000' '\n' < /proc/$p/cmdline 2>/dev/null | grep -q -x -e tar -e cat -e sha256sum -e '.*/thor-backup\.sh' && kill -KILL $p 2>/dev/null
+  # still the program that was started, not another one that got its number. Read with cat, never with tr itself: when
+  # the program ends at that moment the read fails, and the Thor's tr (toybox 0.8.6) then repeats it for ever
+  cat /proc/$p/cmdline 2>/dev/null | tr '\000' '\n' | grep -q -x -e tar -e cat -e sha256sum -e '.*/thor-backup\.sh' && kill -KILL $p 2>/dev/null
   rm -f $W/src
 }
 stop_job() {

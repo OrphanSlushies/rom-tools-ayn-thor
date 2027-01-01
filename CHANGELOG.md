@@ -2,6 +2,11 @@
 
 Every version of ROM Tools for Android, newest first. Each one is on the [Releases](https://github.com/OrphanSlushies/rom-tools-ayn-thor/releases) page, and [Obtainium](README.md#install) offers it as an update on your Thor.
 
+## 1.10.1: battery fix
+
+- **Battery:** fixed a fault in the automatic backups that could leave a small program running at full speed after a backup was stopped, for example by picking the Thor up. That could drain the battery and block later backups until a restart.
+- After installing this update, restart the Thor once. That ends anything the old version may have left running.
+
 ## 1.10.0: automatic backups
 
 - **New Backups tab:** ROM Tools now backs up the Thor's apps with their saves and private data to the microSD card, by itself.
